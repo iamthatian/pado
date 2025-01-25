@@ -1,4 +1,3 @@
-// Next step: Priority
 package main
 
 import (
@@ -20,11 +19,14 @@ func main() {
 				Aliases: []string{"l"},
 				Usage:   "list projects",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					p, err := List()
+					p, err := ListProject()
 					if err != nil {
 						log.Fatal(err)
 					}
-					fmt.Println(p)
+
+					for _, i := range p {
+						fmt.Println(i.Path)
+					}
 					return nil
 				},
 			},
@@ -33,7 +35,7 @@ func main() {
 				Aliases: []string{"a"},
 				Usage:   "add project",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					err := Add(cmd.Args().Get(1))
+					err := AddProject(cmd.Args().Get(0))
 					if err != nil {
 						log.Fatal(err)
 					}
@@ -45,7 +47,7 @@ func main() {
 				Aliases: []string{"a"},
 				Usage:   "remove project",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					err := Remove(cmd.Args().Get(1))
+					err := RemoveProject(cmd.Args().Get(0))
 					if err != nil {
 						log.Fatal(err)
 					}
@@ -58,11 +60,55 @@ func main() {
 				Aliases: []string{"a"},
 				Usage:   "update project",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					err := Update(cmd.Args().Get(1), "name", "Awesome")
+					err := UpdateProject(cmd.Args().Get(0), "name", "Awesome")
 					if err != nil {
 						log.Fatal(err)
 					}
 					return nil
+				},
+			},
+			{
+				Name:    "blacklist",
+				Aliases: []string{"t"},
+				Usage:   "options for task templates",
+				Commands: []*cli.Command{
+					{
+						Name:  "add",
+						Usage: "add blacklist",
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							err := AddBlacklist(cmd.Args().Get(0))
+							if err != nil {
+								log.Fatal(err)
+							}
+							return nil
+						},
+					},
+					{
+						Name:  "remove",
+						Usage: "remove blacklist",
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							err := RemoveBlacklist(cmd.Args().Get(0))
+							if err != nil {
+								log.Fatal(err)
+							}
+							return nil
+						},
+					},
+					{
+						Name:  "show",
+						Usage: "show blacklist",
+						Action: func(ctx context.Context, cmd *cli.Command) error {
+							bl, err := ShowBlacklist()
+							if err != nil {
+								log.Fatal(err)
+							}
+
+							for _, i := range bl {
+								fmt.Println(i)
+							}
+							return nil
+						},
+					},
 				},
 			},
 		},
@@ -70,23 +116,19 @@ func main() {
 			var found string
 			pf := cmd.Args().Get(0)
 
-			exists, err := Exists(pf)
+			exists, err := ProjectExists(pf)
 			if err != nil {
 				log.Fatal(err)
 			}
 
 			if exists {
-				proj, err := Get(pf)
+				proj, err := GetProject(pf)
 				found = proj.Path
 				if err != nil {
 					log.Fatal(err)
 				}
 			} else {
 				found = searchAncestors(pf, getProjectFiles())
-				err := Add(found)
-				if err != nil {
-					log.Fatal(err)
-				}
 			}
 
 			fmt.Println(found)
