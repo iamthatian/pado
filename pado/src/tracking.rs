@@ -1,5 +1,5 @@
-use crate::error::PadoError;
-use crate::project::detect_project_type;
+use libpado::PadoError;
+use libpado::detect_project_type;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

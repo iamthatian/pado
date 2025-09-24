@@ -7,7 +7,7 @@ use std::process::{Command, Stdio, exit};
 fn get_current_project_root() -> Option<PathBuf> {
     env::current_dir()
         .ok()
-        .and_then(|cwd| pado::find_project_root(&cwd).ok())
+        .and_then(|cwd| libpado::find_project_root(&cwd).ok())
 }
 
 pub fn run_list(
@@ -72,7 +72,6 @@ pub fn run_list(
 
         println!("{}", table);
     } else {
-        // Plain text output (default)
         let current_root = get_current_project_root();
 
         for project in projects {

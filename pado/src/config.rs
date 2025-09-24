@@ -1,5 +1,5 @@
-use crate::error::PadoError;
-use crate::project::PROJECT_FILES;
+use libpado::PadoError;
+use libpado::PROJECT_FILES;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;

@@ -11,7 +11,7 @@ pub fn run_add(path: Option<PathBuf>) -> Result<()> {
         p
     } else {
         let cwd = env::current_dir().context("failed to get current directory")?;
-        pado::find_project_root(&cwd).context("no project root found")?
+        libpado::find_project_root(&cwd).context("no project root found")?
     };
 
     list.add_project(project_path.clone())
@@ -39,7 +39,7 @@ pub fn run_star(path: Option<PathBuf>, unstar: bool) -> Result<()> {
         p
     } else {
         let cwd = env::current_dir().context("failed to get current directory")?;
-        pado::find_project_root(&cwd).context("no project root found")?
+        libpado::find_project_root(&cwd).context("no project root found")?
     };
 
     if unstar {

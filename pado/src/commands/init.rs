@@ -24,7 +24,7 @@ pub fn run_init() -> Result<()> {
 // pub fn run_cd() -> Result<()> {
 //     let cwd = env::current_dir().context("failed to get current directory")?;
 //
-//     let root = pado::find_project_root(&cwd).context("no project root found")?;
+//     let root = libpado::find_project_root(&cwd).context("no project root found")?;
 //
 //     let mut list = pado::load_project_list().unwrap_or_else(|_| pado::ProjectList::new());
 //     let _ = list.add_project(root.clone());
@@ -39,12 +39,12 @@ pub fn run_prompt() -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
     let cwd = env::current_dir().context("failed to get current directory")?;
 
-    if let Ok(root) = pado::find_project_root(&cwd) {
+    if let Ok(root) = libpado::find_project_root(&cwd) {
         let name = root
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("unknown");
-        let project_type = pado::detect_project_type(&root);
+        let project_type = libpado::detect_project_type(&root);
         let path = if config.prompt.show_full_path {
             root.display().to_string()
         } else {
