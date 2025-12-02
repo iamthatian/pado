@@ -19,7 +19,12 @@ libpado = { version = "0.1.0", path = "../libpado" }
 anyhow.workspace = true
 clap.workspace = true
 chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 # padofetch-specific heavy dependencies
-tokei = "12.1"
-gix = { version = "0.68", default-features = false, features = ["blocking-network-client"] }
+tokei = "15.0"
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
+
+[dev-dependencies]
+tempfile.workspace = true
