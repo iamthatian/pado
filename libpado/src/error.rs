@@ -1,6 +1,6 @@
+use globset::Error as GlobError;
 use std::path::PathBuf;
 use thiserror::Error;
-use globset::Error as GlobError;
 
 #[derive(Error, Debug)]
 pub enum PadoError {

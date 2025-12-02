@@ -390,3 +390,69 @@ fn test_list_project_files_respects_gitignore() {
     assert!(!file_names.contains(&"ignored.txt"));
     assert!(!file_names.contains(&"debug.txt"));
 }
+
+#[test]
+fn test_is_project_root_glob_markers() {
+    for filename in ["app.csproj", "main.tf", "pkg.cabal"] {
+        let temp_dir = TempDir::new().unwrap();
+        fs::write(temp_dir.path().join(filename), "").unwrap();
+        assert!(
+            is_project_root(temp_dir.path()),
+            "expected {filename} to mark project root"
+        );
+    }
+}
+
+#[test]
+fn test_is_project_root_directory_and_nested_markers() {
+    let dir_marker = TempDir::new().unwrap();
+    fs::create_dir(dir_marker.path().join(".github")).unwrap();
+    assert!(is_project_root(dir_marker.path()));
+
+    let nested_marker = TempDir::new().unwrap();
+    fs::create_dir_all(nested_marker.path().join("debian")).unwrap();
+    fs::write(nested_marker.path().join("debian/control"), "").unwrap();
+    assert!(is_project_root(nested_marker.path()));
+}
+
+#[test]
+fn test_find_project_root_with_custom_markers() {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path();
+    fs::write(root.join(".custom-project"), "").unwrap();
+
+    let subdir = root.join("nested").join("deep");
+    fs::create_dir_all(&subdir).unwrap();
+
+    assert!(find_project_root(&subdir).is_err());
+
+    let markers = vec![".custom-project".to_string()];
+    let found = find_project_root_with_markers(&subdir, &markers).unwrap();
+    assert_eq!(found.canonicalize().unwrap(), root.canonicalize().unwrap());
+
+    let glob_markers = vec!["*.myproj".to_string()];
+    let temp_dir2 = TempDir::new().unwrap();
+    fs::write(temp_dir2.path().join("demo.myproj"), "").unwrap();
+    assert!(is_project_root_with_markers(
+        temp_dir2.path(),
+        &glob_markers
+    ));
+}
+
+#[test]
+fn test_get_project_info_from_subdirectory() {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path();
+    fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+    let subdir = root.join("src").join("nested");
+    fs::create_dir_all(&subdir).unwrap();
+    fs::write(root.join("src").join("main.rs"), "fn main() {}\n").unwrap();
+
+    let info = get_project_info(&subdir).unwrap();
+    assert_eq!(
+        info.root.canonicalize().unwrap(),
+        root.canonicalize().unwrap()
+    );
+    assert!(info.project_types.contains(&ProjectType::Rust));
+    assert!(info.file_count >= 2);
+}
