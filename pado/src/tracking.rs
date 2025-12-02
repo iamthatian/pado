@@ -3,6 +3,7 @@ use libpado::PadoError;
 use libpado::detect_project_type;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -17,18 +18,55 @@ pub struct TrackedProject {
     pub access_count: usize,
     #[serde(default)]
     pub starred: bool,
+    #[serde(default)]
+    pub rank: f64,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+impl TrackedProject {
+    /// Returns the stored rank, falling back to `access_count` for legacy entries.
+    pub fn effective_rank(&self) -> f64 {
+        if self.rank > 0.0 {
+            self.rank
+        } else {
+            self.access_count.max(1) as f64
+        }
+    }
+
+    /// Computes zoxide-style frecency score combining rank, recency decay, and star bonus.
+    pub fn frecency_score(&self, now: DateTime<Utc>) -> f64 {
+        let base_rank = self.effective_rank();
+        let age_secs = (now - self.last_accessed).num_seconds().max(0);
+        let recency_weight = if age_secs < 3600 {
+            4.0
+        } else if age_secs < 86400 {
+            2.0
+        } else if age_secs < 604_800 {
+            0.5
+        } else {
+            0.25
+        };
+        let star_bonus = if self.starred { 1.5 } else { 1.0 };
+        base_rank * recency_weight * star_bonus
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ProjectList {
     pub projects: HashMap<String, TrackedProject>,
 }
 
+pub fn normalize_key(path: &Path) -> String {
+    path.canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .to_string()
+}
+
 impl ProjectList {
     pub fn new() -> Self {
-        Self {
-            projects: HashMap::new(),
-        }
+        Self::default()
     }
 
     pub fn add_project(&mut self, path: PathBuf) -> Result<(), PadoError> {
@@ -39,14 +77,18 @@ impl ProjectList {
             .unwrap_or("unknown")
             .to_string();
 
-        // FIXME: Deprecated project types use info for project
         let project_type = detect_project_type(&path).as_str().to_string();
         let key = path.to_string_lossy().to_string();
 
-        let (access_count, starred) = if let Some(existing) = self.projects.get(&key) {
-            (existing.access_count, existing.starred)
+        let (access_count, starred, rank, tags) = if let Some(existing) = self.projects.get(&key) {
+            (
+                existing.access_count,
+                existing.starred,
+                existing.effective_rank(),
+                existing.tags.clone(),
+            )
         } else {
-            (1, false)
+            (1, false, 1.0, Vec::new())
         };
 
         self.projects.insert(
@@ -58,15 +100,79 @@ impl ProjectList {
                 last_accessed: Utc::now(),
                 access_count,
                 starred,
+                rank,
+                tags,
             },
         );
 
         Ok(())
     }
 
-    pub fn remove_project(&mut self, path: &Path) -> bool {
+    /// Adds a project or bumps its rank/access count, then ages the database if over `max_age`.
+    pub fn add_or_bump(
+        &mut self,
+        path: PathBuf,
+        delta: f64,
+        max_age: f64,
+    ) -> Result<(), PadoError> {
+        let path = path.canonicalize().map_err(PadoError::Io)?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let project_type = detect_project_type(&path).as_str().to_string();
         let key = path.to_string_lossy().to_string();
-        self.projects.remove(&key).is_some()
+        let now = Utc::now();
+
+        if let Some(existing) = self.projects.get_mut(&key) {
+            existing.name = name;
+            existing.project_type = project_type;
+            existing.last_accessed = now;
+            existing.access_count += 1;
+            existing.rank = (existing.effective_rank() + delta).max(0.0);
+        } else {
+            self.projects.insert(
+                key,
+                TrackedProject {
+                    path,
+                    name,
+                    project_type,
+                    last_accessed: now,
+                    access_count: 1,
+                    starred: false,
+                    rank: delta.max(1.0),
+                    tags: Vec::new(),
+                },
+            );
+        }
+
+        self.age(max_age);
+        Ok(())
+    }
+
+    /// Ages all project ranks when total rank exceeds `max_age` and prunes low-rank unstarred entries.
+    pub fn age(&mut self, max_age: f64) {
+        if !max_age.is_finite() || max_age <= 0.0 {
+            return;
+        }
+        let total: f64 = self.projects.values().map(|p| p.effective_rank()).sum();
+        if total > max_age {
+            let factor = (0.9 * max_age) / total;
+            for project in self.projects.values_mut() {
+                project.rank = project.effective_rank() * factor;
+            }
+            self.projects.retain(|_, p| p.starred || p.rank >= 1.0);
+        }
+    }
+
+    pub fn remove_project(&mut self, path: &Path) -> bool {
+        let key = normalize_key(path);
+        if self.projects.remove(&key).is_some() {
+            return true;
+        }
+        let raw_key = path.to_string_lossy().to_string();
+        self.projects.remove(&raw_key).is_some()
     }
 
     pub fn clear(&mut self) {
@@ -78,15 +184,16 @@ impl ProjectList {
     }
 
     pub fn update_access_time(&mut self, path: &Path) {
-        let key = path.to_string_lossy().to_string();
+        let key = normalize_key(path);
         if let Some(project) = self.projects.get_mut(&key) {
             project.last_accessed = Utc::now();
             project.access_count += 1;
+            project.rank = project.effective_rank() + 1.0;
         }
     }
 
     pub fn toggle_star(&mut self, path: &Path) -> bool {
-        let key = path.to_string_lossy().to_string();
+        let key = normalize_key(path);
         if let Some(project) = self.projects.get_mut(&key) {
             project.starred = !project.starred;
             project.starred
@@ -96,7 +203,7 @@ impl ProjectList {
     }
 
     pub fn set_star(&mut self, path: &Path, starred: bool) -> bool {
-        let key = path.to_string_lossy().to_string();
+        let key = normalize_key(path);
         if let Some(project) = self.projects.get_mut(&key) {
             project.starred = starred;
             true
@@ -106,7 +213,7 @@ impl ProjectList {
     }
 
     pub fn get_projects(&self) -> Vec<&TrackedProject> {
-        self.get_projects_sorted_by("time")
+        self.get_projects_sorted_by("frecency")
     }
 
     pub fn get_projects_sorted_by(&self, sort_by: &str) -> Vec<&TrackedProject> {
@@ -122,8 +229,16 @@ impl ProjectList {
             "name" => {
                 projects.sort_by(|a, b| a.name.cmp(&b.name));
             }
-            "time" | _ => {
-                projects.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+            "time" => {
+                projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
+            }
+            _ => {
+                let now = Utc::now();
+                projects.sort_by(|a, b| {
+                    b.frecency_score(now)
+                        .total_cmp(&a.frecency_score(now))
+                        .then_with(|| b.last_accessed.cmp(&a.last_accessed))
+                });
             }
         }
         projects
@@ -131,22 +246,28 @@ impl ProjectList {
 
     pub fn get_recent_projects(&self, limit: usize) -> Vec<&TrackedProject> {
         let mut projects: Vec<_> = self.projects.values().collect();
-        projects.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
         projects.into_iter().take(limit).collect()
     }
 
     pub fn get_starred_projects(&self) -> Vec<&TrackedProject> {
         let mut projects: Vec<_> = self.projects.values().filter(|p| p.starred).collect();
-        projects.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
         projects
     }
 }
 
 pub fn get_project_list_path() -> Result<PathBuf, PadoError> {
-    let data_dir = dirs::data_dir()
-        .ok_or_else(|| PadoError::InvalidPath("could not determine data directory".to_string()))?;
+    let pado_dir =
+        if let Some(override_dir) = env::var_os("PADO_DATA_DIR").filter(|s| !s.is_empty()) {
+            PathBuf::from(override_dir)
+        } else {
+            let data_dir = dirs::data_dir().ok_or_else(|| {
+                PadoError::InvalidPath("could not determine data directory".to_string())
+            })?;
+            data_dir.join("pado")
+        };
 
-    let pado_dir = data_dir.join("pado");
     fs::create_dir_all(&pado_dir)?;
 
     Ok(pado_dir.join("projects.json"))
@@ -165,10 +286,17 @@ pub fn load_project_list() -> Result<ProjectList, PadoError> {
 }
 
 pub fn save_project_list(list: &ProjectList) -> Result<(), PadoError> {
+    use std::io::Write;
     let path = get_project_list_path()?;
+    let parent = path.parent().ok_or_else(|| {
+        PadoError::InvalidPath("project list path has no parent directory".to_string())
+    })?;
     let contents = serde_json::to_string_pretty(list)
         .map_err(|e| PadoError::SerializationError(format!("projects.json: {}", e)))?;
 
-    fs::write(&path, contents)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(contents.as_bytes())?;
+    tmp.flush()?;
+    tmp.persist(&path).map_err(|e| PadoError::Io(e.error))?;
     Ok(())
 }
