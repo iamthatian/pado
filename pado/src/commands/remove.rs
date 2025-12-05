@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio, exit};
 
@@ -71,10 +71,28 @@ pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn run_clear() -> Result<()> {
+pub fn run_clear(yes: bool) -> Result<()> {
+    let config = pado::GlobalConfig::load().unwrap_or_default();
     let mut list = pado::load_project_list().context("failed to load project list")?;
 
     let count = list.projects.len();
+    if count == 0 {
+        println!("Cleared 0 projects");
+        return Ok(());
+    }
+
+    if config.behavior.require_confirmation_on_clear && !yes {
+        eprint!("Clear {} tracked project(s)? [y/N] ", count);
+        io::stderr().flush()?;
+        let mut input = String::new();
+        io::stdin().read_line(&mut input)?;
+        let answer = input.trim().to_lowercase();
+        if answer != "y" && answer != "yes" {
+            println!("Aborted.");
+            return Ok(());
+        }
+    }
+
     list.clear();
 
     pado::save_project_list(&list).context("failed to save project list")?;
@@ -97,6 +115,9 @@ pub fn run_cleanup() -> Result<()> {
 }
 
 pub fn run_discover(path: PathBuf, depth: usize) -> Result<()> {
+    let config = pado::GlobalConfig::load().unwrap_or_default();
+    let excludes = config.effective_exclude_dirs();
+
     println!(
         "Discovering projects in {} (depth: {})...",
         path.display(),
@@ -104,13 +125,17 @@ pub fn run_discover(path: PathBuf, depth: usize) -> Result<()> {
     );
 
     let projects =
-        libpado::discover_projects(&path, depth).context("failed to discover projects")?;
+        libpado::discover_projects_with_markers(&path, depth, &config.markers.additional)
+            .context("failed to discover projects")?;
 
     let mut list = pado::load_project_list().context("failed to load project list")?;
 
     let mut added = 0;
     for project in projects {
-        let key = project.to_string_lossy().to_string();
+        if pado::is_excluded(&project, &excludes) {
+            continue;
+        }
+        let key = pado::normalize_key(&project);
         if !list.projects.contains_key(&key) {
             list.add_project(project.clone())?;
             println!("  Found: {}", project.display());
