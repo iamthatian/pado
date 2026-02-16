@@ -1,255 +1,197 @@
 use libpado::ProjectType;
 
-const RUST_LOGO: &[&str] = &[
-    r"       _~^~^~_          ",
-    r"   \) /  o o  \ (/      ",
-    r"     '_   -   _'        ",
-    r"     / '-----' \        ",
-    r"   _|  _ ___ _  |_      ",
-    r"  (_| |_) | (_| |_)     ",
-    r"    | | \ |  _| |       ",
-    r"    |_|  \| |___|       ",
-    r"                        ",
-    r"     [ R U S T ]        ",
-];
+use crate::ascii_data::{AsciiLogo, LOGOS, PADO_FALLBACK};
+use crate::stats::LanguageStats;
 
-const NODE_LOGO: &[&str] = &[
-    r"        /\              ",
-    r"       /  \             ",
-    r"      / /\ \            ",
-    r"     | |  | |           ",
-    r"     | |  | |           ",
-    r"     | |__| |           ",
-    r"      \____/            ",
-    r"     /      \           ",
-    r"    |  N O D E          ",
-    r"     \______/           ",
-];
-
-const PYTHON_LOGO: &[&str] = &[
-    r"       _________        ",
-    r"      /  _   _  \       ",
-    r"     |  |_| |_|  |      ",
-    r"     |___________|      ",
-    r"   ____|       |____    ",
-    r"  /    |  P Y  |    \   ",
-    r" |  ___|_______|___  |  ",
-    r"  \____|       |____/   ",
-    r"       |  o  o |        ",
-    r"        \_____/         ",
-];
-
-const GO_LOGO: &[&str] = &[
-    r"    .---.     .---.     ",
-    r"   /  o  \___/  o  \    ",
-    r"  |   (  .   .  )   |   ",
-    r"   \    \__^__/    /    ",
-    r"    |   _______   |     ",
-    r"   /   |  G O  |   \    ",
-    r"  |    |_______|    |   ",
-    r"   \               /    ",
-    r"    `---.___.___--'     ",
-    r"                        ",
-];
-
-const JAVA_LOGO: &[&str] = &[
-    r"         (  )           ",
-    r"          )(            ",
-    r"        (    )          ",
-    r"      .--------.        ",
-    r"     |  J A V A |--.    ",
-    r"     |          |  |    ",
-    r"     |          |--'    ",
-    r"      \________/        ",
-    r"    .------------.      ",
-    r"    `------------'      ",
-];
-
-const RUBY_LOGO: &[&str] = &[
-    r"      ___________       ",
-    r"     /  /\   /\  \      ",
-    r"    /__/__\_/__\__\     ",
-    r"    \  \   |   /  /     ",
-    r"     \  \  |  /  /      ",
-    r"      \  \ | /  /       ",
-    r"       \  \|/  /        ",
-    r"        \  V  /         ",
-    r"         \___/          ",
-    r"       [ R U B Y ]      ",
-];
-
-const SWIFT_LOGO: &[&str] = &[
-    r"            .           ",
-    r"           /|           ",
-    r"          / |  /|       ",
-    r"    .    /  | / |       ",
-    r"     \  /   |/  |       ",
-    r"      \/        /       ",
-    r"     _/\       /        ",
-    r"    /   \_____/         ",
-    r"   /___________\        ",
-    r"     [ S W I F T ]      ",
-];
-
-const ZIG_LOGO: &[&str] = &[
-    r"   ________________     ",
-    r"  |_______   _____/     ",
-    r"         /  /           ",
-    r"        /  /            ",
-    r"       /  /   Z I G     ",
-    r"      /  /              ",
-    r"     /  /_________      ",
-    r"    /_____________|     ",
-    r"                        ",
-    r"                        ",
-];
-
-const ELIXIR_LOGO: &[&str] = &[
-    r"          /\            ",
-    r"         /  \           ",
-    r"        /    \          ",
-    r"       /  /\  \         ",
-    r"      /  /  \  \        ",
-    r"     |  | () |  |       ",
-    r"     |   \__/   |       ",
-    r"      \        /        ",
-    r"       \______/         ",
-    r"     [ E L I X I R ]    ",
-];
-
-const C_CPP_LOGO: &[&str] = &[
-    r"       .--------.       ",
-    r"      /   ____   \      ",
-    r"     /   /    \   \     ",
-    r"    |   |  C++ |   |    ",
-    r"    |   |      |   |    ",
-    r"     \   \____/   /     ",
-    r"      \          /      ",
-    r"       `--------'       ",
-    r"                        ",
-    r"                        ",
-];
-
-const HASKELL_LOGO: &[&str] = &[
-    r"    \  \     \          ",
-    r"     \  \     \  ====   ",
-    r"      \  \     \        ",
-    r"       >  >     > ====  ",
-    r"      /  /     /        ",
-    r"     /  /     /         ",
-    r"    /  /     /          ",
-    r"                        ",
-    r"    [ H A S K E L L ]   ",
-    r"                        ",
-];
-
-const NIX_LOGO: &[&str] = &[
-    r"       \\  //           ",
-    r"    ====\\//====        ",
-    r"        //\\            ",
-    r"   ____//  \\____       ",
-    r"       \\  //           ",
-    r"    ====\\//====        ",
-    r"        //\\            ",
-    r"       //  \\           ",
-    r"      [ N I X ]         ",
-    r"                        ",
-];
-
-const DOCKER_LOGO: &[&str] = &[
-    r"          ## ##         ",
-    r"       ## ## ## ##      ",
-    r"    ## ## ## ## ##      ",
-    r"  .-------------------. ",
-    r"  |  _  _  _  _  _    | ",
-    r"  \                 __/ ",
-    r"   `---------------'    ",
-    r"    [ D O C K E R ]     ",
-    r"                        ",
-    r"                        ",
-];
-
-const GIT_LOGO: &[&str] = &[
-    r"         /\             ",
-    r"        /  \            ",
-    r"       / o  \           ",
-    r"      /  |\  \          ",
-    r"     <   | o  >         ",
-    r"      \  |   /          ",
-    r"       \ o  /           ",
-    r"        \  /            ",
-    r"         \/   [ G I T ] ",
-    r"                        ",
-];
-
-const PADO_WAVE_LOGO: &[&str] = &[
-    r"         _..---.._      ",
-    r"      .-'   ___   `-.   ",
-    r"    .'    .'   `.    `. ",
-    r"   /     /  .-.  \     \",
-    r"  |     |  /   \__|    |",
-    r"  |      \ \___        |",
-    r"   \      `.___`-.    / ",
-    r"    `.   ~ ~ ~ ~ ~  .'  ",
-    r"      `-._______.-'     ",
-    r"      [ P A D O ]       ",
-];
-
-pub fn logo_for_project(
-    types: &[ProjectType],
-    override_lang: Option<&str>,
-) -> (&'static [&'static str], &'static str) {
-    if let Some(raw) = override_lang {
-        return match raw.trim().to_ascii_lowercase().as_str() {
-            "rust" | "rs" => (RUST_LOGO, "\x1b[38;5;208m"),
-            "node" | "js" | "javascript" | "ts" | "typescript" => (NODE_LOGO, "\x1b[32m"),
-            "python" | "py" => (PYTHON_LOGO, "\x1b[34m"),
-            "go" | "golang" => (GO_LOGO, "\x1b[36m"),
-            "java" | "kotlin" | "scala" => (JAVA_LOGO, "\x1b[33m"),
-            "ruby" | "rails" | "rb" => (RUBY_LOGO, "\x1b[31m"),
-            "swift" => (SWIFT_LOGO, "\x1b[38;5;208m"),
-            "zig" => (ZIG_LOGO, "\x1b[33m"),
-            "elixir" | "ex" => (ELIXIR_LOGO, "\x1b[35m"),
-            "c" | "cpp" | "c++" | "cmake" => (C_CPP_LOGO, "\x1b[34m"),
-            "haskell" | "hs" => (HASKELL_LOGO, "\x1b[35m"),
-            "nix" => (NIX_LOGO, "\x1b[36m"),
-            "docker" => (DOCKER_LOGO, "\x1b[34m"),
-            "git" => (GIT_LOGO, "\x1b[31m"),
-            "pado" | "wave" => (PADO_WAVE_LOGO, "\x1b[36m"),
-            _ => (PADO_WAVE_LOGO, "\x1b[36m"),
-        };
-    }
-
-    let primary = types
-        .iter()
-        .find(|t| **t != ProjectType::Git && **t != ProjectType::Unknown)
-        .or_else(|| types.first());
-
-    match primary {
-        Some(ProjectType::Rust) => (RUST_LOGO, "\x1b[38;5;208m"),
-        Some(ProjectType::Node) => (NODE_LOGO, "\x1b[32m"),
-        Some(ProjectType::Python) => (PYTHON_LOGO, "\x1b[34m"),
-        Some(ProjectType::Go) => (GO_LOGO, "\x1b[36m"),
-        Some(ProjectType::Java | ProjectType::Kotlin | ProjectType::Scala) => {
-            (JAVA_LOGO, "\x1b[33m")
-        }
-        Some(ProjectType::Ruby | ProjectType::Rails) => (RUBY_LOGO, "\x1b[31m"),
-        Some(ProjectType::Swift) => (SWIFT_LOGO, "\x1b[38;5;208m"),
-        Some(ProjectType::Zig) => (ZIG_LOGO, "\x1b[33m"),
-        Some(ProjectType::Elixir) => (ELIXIR_LOGO, "\x1b[35m"),
-        Some(ProjectType::C | ProjectType::CPP | ProjectType::CMake) => (C_CPP_LOGO, "\x1b[34m"),
-        Some(ProjectType::Haskell) => (HASKELL_LOGO, "\x1b[35m"),
-        Some(ProjectType::Nix) => (NIX_LOGO, "\x1b[36m"),
-        Some(ProjectType::Docker) => (DOCKER_LOGO, "\x1b[34m"),
-        Some(ProjectType::Git) => (GIT_LOGO, "\x1b[31m"),
-        _ => (PADO_WAVE_LOGO, "\x1b[36m"),
-    }
+fn find_logo_by_exact_name(name: &str) -> Option<&'static AsciiLogo> {
+    LOGOS.iter().find(|l| l.name.eq_ignore_ascii_case(name))
 }
 
-pub fn visible_width(s: &str) -> usize {
+/// Maps language names (including tokei display names) and aliases to an authentic ASCII logo.
+pub fn lookup_logo(name: &str) -> Option<&'static AsciiLogo> {
+    let trimmed = name.trim();
+    if let Some(found) = find_logo_by_exact_name(trimmed) {
+        return Some(found);
+    }
+
+    let canonical = match trimmed.to_ascii_lowercase().as_str() {
+        "rs" => "Rust",
+        "js" | "node" | "nodejs" | "jsx" => "JavaScript",
+        "ts" | "tsx" => "TypeScript",
+        "py" | "python3" => "Python",
+        "golang" => "Go",
+        "rb" | "rails" => "Ruby",
+        "c#" | "cs" | "csharp" | "dotnet" | ".net" => "CSharp",
+        "f#" | "fs" | "fsharp" => "FSharp",
+        "vb" | "visual basic" | "visualbasic" => "VisualBasic",
+        "c++" | "cxx" | "cpp" | "c++ header" => "Cpp",
+        "c header" => "C",
+        "objective-c" | "objectivec" | "objc" => "ObjectiveC",
+        "hs" => "Haskell",
+        "ocaml-dune" => "OCaml",
+        "tf" | "terraform" | "hcl" => "Hcl",
+        "docker" | "dockerfile" => "Dockerfile",
+        "emacs" | "emacs lisp" | "elisp" => "Elisp",
+        "ex" | "exs" => "Elixir",
+        "shell" | "sh" | "bourne shell" => "Sh",
+        "nu" | "nushell" => "Nushell",
+        "pwsh" | "powershell" => "PowerShell",
+        "make" | "gnumakefile" => "Makefile",
+        "vim" | "viml" | "vim script" | "vimscript" => "VimScript",
+        "wasm" | "webassembly" => "WebAssembly",
+        "latex" | "tex" => "Tex",
+        "pl" | "perl" => "Perl",
+        "erl" | "erlang" => "Erlang",
+        "clj" | "clojurescript" | "clojure" => "Clojure",
+        "jl" => "Julia",
+        "cr" => "Crystal",
+        "sol" => "Solidity",
+        "ipynb" | "jupyter notebooks" => "Jupyter",
+        "pado" | "wave" => "Pado",
+        _ => return None,
+    };
+
+    find_logo_by_exact_name(canonical)
+}
+
+/// Exhaustively maps every `ProjectType` variant to a dedicated ASCII logo.
+pub fn logo_for_project_type(pt: &ProjectType) -> &'static AsciiLogo {
+    match pt {
+        ProjectType::Rust => find_logo_by_exact_name("Rust"),
+        ProjectType::Node => find_logo_by_exact_name("JavaScript"),
+        ProjectType::Python => find_logo_by_exact_name("Python"),
+        ProjectType::Go => find_logo_by_exact_name("Go"),
+        ProjectType::Java => find_logo_by_exact_name("Java"),
+        ProjectType::Ruby | ProjectType::Rails => find_logo_by_exact_name("Ruby"),
+        ProjectType::PHP => find_logo_by_exact_name("Php"),
+        ProjectType::Elixir => find_logo_by_exact_name("Elixir"),
+        ProjectType::Scala => find_logo_by_exact_name("Scala"),
+        ProjectType::Swift => find_logo_by_exact_name("Swift"),
+        ProjectType::Dotnet => find_logo_by_exact_name("CSharp"),
+        ProjectType::Haskell => find_logo_by_exact_name("Haskell"),
+        ProjectType::OCaml | ProjectType::OCamlDune => find_logo_by_exact_name("OCaml"),
+        ProjectType::Zig => find_logo_by_exact_name("Zig"),
+        ProjectType::Terraform => find_logo_by_exact_name("Hcl"),
+        ProjectType::Lua => find_logo_by_exact_name("Lua"),
+        ProjectType::Nix => find_logo_by_exact_name("Nix"),
+        ProjectType::Docker => find_logo_by_exact_name("Dockerfile"),
+        ProjectType::Git => find_logo_by_exact_name("Git"),
+        ProjectType::C => find_logo_by_exact_name("C"),
+        ProjectType::CPP => find_logo_by_exact_name("Cpp"),
+        ProjectType::CMake => find_logo_by_exact_name("CMake"),
+        ProjectType::Kotlin => find_logo_by_exact_name("Kotlin"),
+        ProjectType::Bazel => find_logo_by_exact_name("Bazel"),
+        ProjectType::Clojure => find_logo_by_exact_name("Clojure"),
+        ProjectType::Dart => find_logo_by_exact_name("Dart"),
+        ProjectType::Elm => find_logo_by_exact_name("Elm"),
+        ProjectType::Julia => find_logo_by_exact_name("Julia"),
+        ProjectType::Crystal => find_logo_by_exact_name("Crystal"),
+        ProjectType::R => find_logo_by_exact_name("R"),
+        ProjectType::Debian => find_logo_by_exact_name("Debian"),
+        ProjectType::Emacs => find_logo_by_exact_name("Elisp"),
+        ProjectType::Unknown => Some(PADO_FALLBACK),
+    }
+    .unwrap_or(PADO_FALLBACK)
+}
+
+fn is_non_code_format(lang_name: &str) -> bool {
+    matches!(
+        lang_name.to_ascii_lowercase().as_str(),
+        "json"
+            | "yaml"
+            | "toml"
+            | "markdown"
+            | "plain text"
+            | "text"
+            | "xml"
+            | "xsl"
+            | "svg"
+            | "html"
+            | "css"
+            | "sass"
+    )
+}
+
+/// Selects the best ASCII logo using explicit override, dominant `tokei` language, or project markers.
+pub fn select_logo(
+    project_types: &[ProjectType],
+    languages: &[LanguageStats],
+    override_lang: Option<&str>,
+) -> &'static AsciiLogo {
+    if let Some(raw) = override_lang {
+        return lookup_logo(raw).unwrap_or(PADO_FALLBACK);
+    }
+
+    for lang in languages {
+        if !is_non_code_format(&lang.name)
+            && let Some(logo) = lookup_logo(&lang.name)
+        {
+            return logo;
+        }
+    }
+
+    if let Some(pt) = project_types
+        .iter()
+        .find(|t| **t != ProjectType::Git && **t != ProjectType::Unknown)
+    {
+        return logo_for_project_type(pt);
+    }
+
+    if project_types.contains(&ProjectType::Git) {
+        return logo_for_project_type(&ProjectType::Git);
+    }
+
+    for lang in languages {
+        if let Some(logo) = lookup_logo(&lang.name) {
+            return logo;
+        }
+    }
+
+    PADO_FALLBACK
+}
+
+/// Expands `{0}`..`{9}` color placeholders in a logo line into ANSI escape sequences (or strips them).
+pub fn expand_tokens(line: &str, colors: &[&str], use_color: bool) -> String {
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut chars = line.chars().peekable();
+    let mut emitted_color = false;
+
+    while let Some(ch) = chars.next() {
+        if ch == '{'
+            && let Some(&digit) = chars.peek()
+            && digit.is_ascii_digit()
+        {
+            let mut lookahead = chars.clone();
+            lookahead.next();
+            if lookahead.peek() == Some(&'}') {
+                chars.next();
+                chars.next();
+                if use_color {
+                    let idx = (digit as u8 - b'0') as usize;
+                    if let Some(code) = colors.get(idx).or_else(|| colors.first()) {
+                        out.push_str(code);
+                        emitted_color = true;
+                    }
+                }
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+
+    if use_color && emitted_color {
+        out.push_str("\x1b[0m");
+    }
+    out
+}
+
+/// Computes terminal display width of a raw logo line, ignoring `{n}` color tokens and ANSI escapes.
+pub fn visible_width_raw(line: &str) -> usize {
     let mut count = 0usize;
+    let mut chars = line.chars().peekable();
     let mut in_escape = false;
-    for ch in s.chars() {
+
+    while let Some(ch) = chars.next() {
         if in_escape {
             if ch == 'm' {
                 in_escape = false;
@@ -260,35 +202,38 @@ pub fn visible_width(s: &str) -> usize {
             in_escape = true;
             continue;
         }
+        if ch == '{'
+            && let Some(&digit) = chars.peek()
+            && digit.is_ascii_digit()
+        {
+            let mut lookahead = chars.clone();
+            lookahead.next();
+            if lookahead.peek() == Some(&'}') {
+                chars.next();
+                chars.next();
+                continue;
+            }
+        }
         count += 1;
     }
+
     count
 }
 
-pub fn render_side_by_side(
-    logo_lines: &[&str],
-    info_lines: &[String],
-    color_code: &str,
-    use_color: bool,
-) -> String {
-    let logo_width = logo_lines
+pub fn render_side_by_side(logo: &AsciiLogo, info_lines: &[String], use_color: bool) -> String {
+    let logo_width = logo
+        .lines
         .iter()
-        .map(|l| visible_width(l))
+        .map(|l| visible_width_raw(l))
         .max()
         .unwrap_or(0);
-    let total_rows = logo_lines.len().max(info_lines.len());
+    let total_rows = logo.lines.len().max(info_lines.len());
     let mut out = String::new();
 
     for i in 0..total_rows {
-        let logo = logo_lines.get(i).copied().unwrap_or("");
-        let pad = logo_width.saturating_sub(visible_width(logo)) + 3;
-        if use_color && !logo.is_empty() {
-            out.push_str(color_code);
-            out.push_str(logo);
-            out.push_str("\x1b[0m");
-        } else {
-            out.push_str(logo);
-        }
+        let raw_logo = logo.lines.get(i).copied().unwrap_or("");
+        let pad = logo_width.saturating_sub(visible_width_raw(raw_logo)) + 3;
+        out.push_str(&expand_tokens(raw_logo, logo.colors, use_color));
         for _ in 0..pad {
             out.push(' ');
         }
@@ -308,4 +253,74 @@ pub fn color_palette_line() -> String {
     }
     s.push_str("\x1b[0m");
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL_PROJECT_TYPES: &[ProjectType] = &[
+        ProjectType::Rust,
+        ProjectType::Node,
+        ProjectType::Python,
+        ProjectType::Go,
+        ProjectType::Java,
+        ProjectType::Ruby,
+        ProjectType::PHP,
+        ProjectType::Elixir,
+        ProjectType::Scala,
+        ProjectType::Swift,
+        ProjectType::Dotnet,
+        ProjectType::Haskell,
+        ProjectType::OCaml,
+        ProjectType::Zig,
+        ProjectType::Terraform,
+        ProjectType::Lua,
+        ProjectType::Nix,
+        ProjectType::Docker,
+        ProjectType::Git,
+        ProjectType::C,
+        ProjectType::CPP,
+        ProjectType::CMake,
+        ProjectType::Kotlin,
+        ProjectType::Bazel,
+        ProjectType::Clojure,
+        ProjectType::Dart,
+        ProjectType::Elm,
+        ProjectType::Julia,
+        ProjectType::Crystal,
+        ProjectType::R,
+        ProjectType::OCamlDune,
+        ProjectType::Rails,
+        ProjectType::Debian,
+        ProjectType::Emacs,
+        ProjectType::Unknown,
+    ];
+
+    #[test]
+    fn test_every_project_type_has_valid_logo() {
+        for pt in ALL_PROJECT_TYPES {
+            let logo = logo_for_project_type(pt);
+            assert!(!logo.lines.is_empty(), "empty logo for {pt:?}");
+            assert!(!logo.colors.is_empty(), "empty colors for {pt:?}");
+
+            let max_w = logo
+                .lines
+                .iter()
+                .map(|l| visible_width_raw(l))
+                .max()
+                .unwrap_or(0);
+            assert!(max_w > 0, "zero-width logo for {pt:?}");
+
+            for line in logo.lines {
+                let plain = expand_tokens(line, logo.colors, false);
+                for n in 0..10 {
+                    assert!(
+                        !plain.contains(&format!("{{{n}}}")),
+                        "unexpanded token {{{n}}} in {pt:?} logo"
+                    );
+                }
+            }
+        }
+    }
 }
