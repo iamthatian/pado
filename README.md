@@ -1,186 +1,168 @@
 # Pado
 
-Pado is a fast project navigator inspired by Emacs Projectile,
-for people who work across a bunch of projects.
+Pado (`pd`) is a fast, frecency-ranked project navigator inspired by Emacs Projectile, `zoxide`, and `fasd` — built for developers who jump across dozens of repositories.
 
 ## Highlights
 
-- Detects project roots for dozens of ecosystems (Rust, Node, Python, Go, Java,
-  .NET, and more).
-- Keeps a lightweight history of projects you’ve opened.
-- Runs build, test, or run command by autodetecting the active build system or
-  honoring per-project overrides (`.pado.toml`).
-- Generates language and Git contribution statistics directly in the terminal.
-- Offers rich project health checks, dependency summaries, and outdated
-  package audits.
-- Ships with optional shell helpers, prompt integration, and
-  more) via `eval "$(pd init)"`.
+- **Frecency-ranked jumping (`p` / `pi` / `pd query`)**: Multi-keyword ordered matching, smart-case sensitivity, basename weighting, and `zoxide`-style rank aging.
+- **Automatic `cd` tracking**: Hooks into `zsh`, `bash`, `fish`, `nushell`, and `powershell` via `eval "$(pd init zsh)"` to learn projects as you work.
+- **Project root & ecosystem detection (`libpado`)**: Recognizes dozens of ecosystems (Rust, Node, Python, Go, Java, .NET, Swift, Zig, Nix, Terraform, and more) plus custom markers.
+- **Zero-config build, test, and run (`pd build` / `pd test` / `pd run`)**: Autodetects your build system or honors `.pado.toml` overrides.
+- **Project insights (`padofetch`)**: Language statistics (`tokei`), Git contributor summaries (`gix`), project health checks, dependency listings, and outdated package audits.
+- **Migrations & diagnostics**: `pd import --from zoxide|projectile`, `pd doctor`, and shell completions (`pd completions <shell>`).
 
 ## Installation
 
 ### Prerequisites
 
-- Rust 1.80+ and `cargo`.
-- Optional CLI tools used by specific commands:
-  - [`fzf`](https://github.com/junegunn/fzf) for interactive selection.
+- Rust 1.85+ and `cargo`.
+- Optional CLI tools for enhanced workflows:
+  - [`fzf`](https://github.com/junegunn/fzf) for interactive jumping (`pi`, `pd switch`, `pd query -i`).
+  - [`rg`](https://github.com/BurntSushi/ripgrep) for `pd search` / `pdsearch`.
+  - [`fd`](https://github.com/sharkdp/fd) and [`bat`](https://github.com/sharkdp/bat) for `pdedit` / `pdfind` / `pdsearch` previews.
   - [`tree`](https://treecommand.sourceforge.net/) for `pd tree`.
-  - [`rg`](https://github.com/BurntSushi/ripgrep) for `pd search`.
 
 ### From source
 
 ```bash
-cargo install --path .
+cargo install --path pado
+cargo install --path padofetch
 ```
 
 ## Quick start
 
-1. Add the shell helpers to your profile (Bash example):
+1. Add the shell integration to your shell configuration:
+
+   - **Zsh (`~/.zshrc`)**:
+     ```zsh
+     eval "$(pd init zsh)"
+     ```
+   - **Bash (`~/.bashrc`)**:
+     ```bash
+     eval "$(pd init bash)"
+     ```
+   - **Fish (`~/.config/fish/config.fish`)**:
+     ```fish
+     pd init fish | source
+     ```
+   - **Nushell (`~/.config/nushell/config.nu`)**:
+     ```nu
+     pd init nushell | save -f ~/.pado.nu
+     source ~/.pado.nu
+     ```
+   - **PowerShell (`$PROFILE`)**:
+     ```powershell
+     Invoke-Expression (& { (pd init powershell | Out-String) })
+     ```
+
+   Customize `pd init` with `--cmd <name>` (default: `p`, plus `<name>i`), `--no-cmd`, or `--hook <none|prompt|pwd>` (default: `pwd`).
+
+2. Jump across projects effortlessly:
 
    ```bash
-   eval "$(pd init)"
+   p                    # jump to current project root, or open fzf picker
+   p acme api           # jump to highest-frecency project matching "acme" then "api"
+   pi                   # interactive fzf project switcher
+   pi rust              # fzf pre-filtered with "rust"
    ```
 
-   The script shell functions to use along with `pd`.
-   The script defines conveniences such as `pdcd`, and `pd_prompt`
-   without mutating your shell if `pd` is absent.
-
-2. Jump to the nearest project root:
+3. Track, query, and manage projects:
 
    ```bash
-   pd               # prints the detected project root
-   cd "$(pd)"       # change into that root
+   pd add [PATH]                   # register or bump a project (--quiet, --score)
+   pd query api --list --score     # inspect ranked matches and frecency scores
+   pd list --verbose --score       # detailed table of tracked projects
+   pd list --starred --type rust   # filter by favorite and detected type
+   pd star [PATH]                  # toggle favorites (--unstar to remove star)
+   pd switch [--recent|--starred]  # interactive switcher via fzf
+   pd discover ~/Code --depth 3    # recursively discover and register projects
+   pd import --from zoxide         # import existing projects from zoxide or projectile
+   pd cleanup                      # remove entries that no longer exist on disk
+   pd clear --yes                  # wipe tracked project database
+   pd doctor                       # verify config, database health, and tools
    ```
 
-3. Track and inspect projects:
+## Project insight & file commands
 
-   ```bash
-   pd add                # add the current project to the tracked list
-   pd list               # show tracked projects (table view)
-   pd list --starred     # focus on favorites
-   pd switch --recent    # choose a recent project via fzf
-   pd stats              # see aggregate usage stats
-   ```
+Run these from anywhere inside a project:
 
-## Project tracking workflow
-
-Key commands:
-
-- `pd add [PATH]` – register a project (auto-stars if configured).
-- `pd star [PATH]` / `pd star --unstar` – toggle favorites.
-- `pd list --format paths|json|table` – list tracked repositories with
-  customizable output and sorting (`--sort-by name|access|time`).
-- `pd switch [--recent|--starred]` – interactively jump to a tracked project.
-- `pd discover <PATH> --depth <n>` – scan directories for repositories and add
-  them automatically.
-- `pd recent --limit <n>` – show your latest visits
-  formatting.
-- `pd cleanup` – purge entries that no longer exist on disk.
-
-## Project insight commands
-
-Run these from within a project (or after `eval "$(pd cd)"`):
-
-- `pd info` – overview with detected project type, top languages (via `tokei`),
-  Git contributor summary, and repository health hints.
-- `pd type` – print just the detected project type slug.
-- `pd health` – highlight missing essentials like `.gitignore`, README, and
-  license files.
-- `pd deps` – quick dependency summary (Cargo / Python requirements).
-- `pd outdated` – delegate to the appropriate tool (`cargo outdated`, `npm
-  outdated`, `pip list --outdated`, etc.).
-- `pd files [--pattern "*suffix"]` – list files within the project,
-  respecting `.gitignore`.
-- `pd find <pattern>` – feed matching files into `fzf`.
-- `pd search <query>` – run ripgrep over the project.
-- `pd tree` – display the directory tree from the root.
+- `pd type` – print detected project type(s).
+- `pd files [--pattern "*.rs"]` – list project files respecting `.gitignore`.
+- `pd find <pattern> [--print]` – filter project files into `fzf` (or stdout with `--print`).
+- `pd search <query>` – run ripgrep (`rg`) from the project root.
+- `pd tree` – display the directory tree from the project root.
+- `padofetch info [--json] [--ascii <lang>|--no-ascii] [--no-color]` / `pdinfo` – Neofetch-style project overview with language ASCII art, `tokei` language bars, and Git branch/contributor stats.
+- `padofetch health` / `pdhealth` – check `.gitignore`, README, LICENSE, lockfiles, and environments.
+- `padofetch deps` / `pddeps` – summarize project dependencies.
+- `padofetch outdated` / `pdoutdated` – run the ecosystem's outdated-dependency check.
 
 ## Build, test, and run automation
 
-Pado detects build systems and applies sensible defaults.
+`pd build`, `pd test`, and `pd run` autodetect your build system (Rust, Node/npm/yarn/pnpm/bun, Python/uv/poetry/pip, Go, Java Maven/Gradle, Scala sbt, Elixir mix, Swift, .NET, Haskell stack/cabal, OCaml dune, Zig, Terraform, Nix, C/C++ CMake/Make) and forward any extra arguments:
 
-- Rust (`cargo`)
-- Node (`npm`, `yarn`, `pnpm`, `bun`)
-- Python (`uv`, `poetry`, `pip`)
-- Java (`maven`, `gradle`)
-- Go
-- Elixir (`mix`)
-- Scala (`sbt`)
-- Swift (`swift`)
-- .NET (`dotnet`)
-- Haskell (`stack`, `cabal`)
-- OCaml (`dune`)
-- Zig
-- Terraform
-- Nix
-- C/C++ (`cmake`, `make`)
+```bash
+pd build --release
+pd test -- --nocapture
+pd run
+pd exec <name>                  # run a custom command from .pado.toml
+pd exec-all git status -s --tag rust
+```
 
-Use the following commands to run the detected workflows:
-
-- `pd build`
-- `pd test`
-- `pd run`
-- `pd exec <name>` – execute a custom command defined in `.pado.toml`.
-- `pd exec-all <cmd...> [--tag <type>]` – run a command across every tracked
-  project (optionally filtered by detected project type).
-
-### Project-specific overrides
-
-Place a `.pado.toml` file in a project root to define custom commands:
+### Project-specific overrides (`.pado.toml`)
 
 ```toml
 [commands]
-build = "npm run build"
-test = "pnpm test -- --watch=false"
-run = "npm start"
-lint = "pnpm lint"
+build = "cargo build --release"
+test = "cargo test --all-features"
+run = "cargo run"
+lint = "cargo clippy --workspace --all-targets -- -D warnings"
 ```
 
-`pd exec lint` now works alongside `pd build`, `pd test`, and `pd run`.
+## Configuration & environment variables
 
-## Configuration
-
-Global settings live at `~/.config/pado/config.toml` (Linux),
-`~/Library/Application Support/pado/config.toml` (macOS), or the equivalent
-`dirs::config_dir` location on your platform. Manage the file with:
+Global settings live at `~/.config/pado/config.toml` (Linux), `~/Library/Application Support/pado/config.toml` (macOS), or `$PADO_CONFIG_DIR/config.toml`.
 
 ```bash
-pd config --path   # show the resolved path
-pd config --show   # dump the current configuration
-pd config --edit   # open in $EDITOR (creates the file with defaults)
+pd config --path   # show the resolved config path
+pd config --show   # dump effective defaults/configuration
+pd config --edit   # open in $EDITOR
 ```
 
-Defaults you can safely tweak today:
+Example `config.toml`:
 
 ```toml
 [markers]
-additional = [".project-marker"]   # extra files/folders that mark a project root
+additional = [".project-marker"]
 
 [defaults]
-sort_order = "access"              # name | access | time
-output_format = "paths"            # table | paths | json
-recent_limit = 20
+sort_order = "frecency"            # frecency | time | access | name
+recent_limit = 10
+max_age = 10000.0
 
 [prompt]
-format = "[{type}] {name}"
-show_full_path = true
+format = "{name}:{type}"
+show_full_path = false
 
 [behavior]
-auto_star_on_add = true
+auto_star_on_add = false
+auto_add_on_cd = true
+require_confirmation_on_clear = true
+exclude_dirs = ["~/scratch", "**/node_modules/**"]
 ```
 
-## Optional shell tooling
+Supported environment variables:
 
-`pd init` initializes scripts for your current shell (Bash, Zsh, or Fish) to
-provide:
+- `PADO_DATA_DIR` – override directory storing `projects.json`.
+- `PADO_CONFIG_DIR` – override directory storing `config.toml`.
+- `PADO_MAXAGE` – override `defaults.max_age` rank aging threshold.
+- `PADO_EXCLUDE_DIRS` – `:`-separated (or `;`-separated on Windows) exclusion paths/globs.
+- `PADO_FZF_OPTS` – custom options passed to `fzf` in `pd query -i`.
+- `PADO_ECHO=1` – print destination path whenever `p` / `pi` changes directories.
 
-- `pd_prompt` for embedding project context in your `$PS1`.
-- Guarded helpers that warn if supporting tools (`fzf`, `fd`, `rg`) are missing.
+## Shell completions
 
-Embed the script with `eval "$(pd init)"` or save it into your shell startup
-file manually.
-
-## Development
-
-We welcome issues and pull requests especially around expanding project
-detectors, improving config ergonomics, or integrating additional CLIs. Check
-the `tests/` directory for examples that cover the core behavior.
+```bash
+pd completions zsh > _pd
+pd completions bash > pd.bash
+pd completions fish > ~/.config/fish/completions/pd.fish
+```
