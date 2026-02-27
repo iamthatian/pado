@@ -2,6 +2,7 @@ use anyhow::Result;
 use clap::Parser;
 
 mod ascii;
+mod ascii_data;
 mod cli;
 mod commands;
 mod stats;
