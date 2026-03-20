@@ -456,3 +456,110 @@ fn test_get_project_info_from_subdirectory() {
     assert!(info.project_types.contains(&ProjectType::Rust));
     assert!(info.file_count >= 2);
 }
+
+#[test]
+fn test_detect_workspace_kinds_from_manifests() {
+    // Cargo [workspace] even without crates/ dir (e.g. pado itself)
+    let cargo_ws = TempDir::new().unwrap();
+    fs::write(
+        cargo_ws.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"a\", \"b\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        detect_workspace_kind(cargo_ws.path()),
+        Some(WorkspaceKind::Cargo)
+    );
+    assert!(detect_monorepo(cargo_ws.path()));
+
+    // Non-workspace Cargo.toml should NOT be treated as monorepo even if packages/ exists
+    let cargo_pkg = TempDir::new().unwrap();
+    fs::write(
+        cargo_pkg.path().join("Cargo.toml"),
+        "[package]\nname = \"solo\"\n",
+    )
+    .unwrap();
+    fs::create_dir(cargo_pkg.path().join("packages")).unwrap();
+    assert_eq!(detect_workspace_kind(cargo_pkg.path()), None);
+    assert!(!detect_monorepo(cargo_pkg.path()));
+
+    // package.json with "workspaces"
+    let npm_ws = TempDir::new().unwrap();
+    fs::write(
+        npm_ws.path().join("package.json"),
+        "{\"name\":\"root\",\"workspaces\":[\"apps/*\"]}",
+    )
+    .unwrap();
+    assert_eq!(
+        detect_workspace_kind(npm_ws.path()),
+        Some(WorkspaceKind::NpmYarn)
+    );
+
+    // pnpm-workspace.yaml
+    let pnpm_ws = TempDir::new().unwrap();
+    fs::write(
+        pnpm_ws.path().join("pnpm-workspace.yaml"),
+        "packages:\n  - 'packages/*'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        detect_workspace_kind(pnpm_ws.path()),
+        Some(WorkspaceKind::Pnpm)
+    );
+
+    // go.work
+    let go_ws = TempDir::new().unwrap();
+    fs::write(go_ws.path().join("go.work"), "go 1.22\nuse ./svc\n").unwrap();
+    assert_eq!(detect_workspace_kind(go_ws.path()), Some(WorkspaceKind::Go));
+
+    // uv workspace
+    let uv_ws = TempDir::new().unwrap();
+    fs::write(
+        uv_ws.path().join("pyproject.toml"),
+        "[tool.uv.workspace]\nmembers = [\"libs/*\"]\n",
+    )
+    .unwrap();
+    assert_eq!(detect_workspace_kind(uv_ws.path()), Some(WorkspaceKind::Uv));
+
+    // Gradle multi-project
+    let gradle_ws = TempDir::new().unwrap();
+    fs::write(
+        gradle_ws.path().join("settings.gradle"),
+        "include ':api', ':web'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        detect_workspace_kind(gradle_ws.path()),
+        Some(WorkspaceKind::Gradle)
+    );
+}
+
+#[test]
+fn test_git_monorepo_and_find_workspace_root_from_member() {
+    let tmp = TempDir::new().unwrap();
+    let mono = tmp.path().join("poly-mono");
+    let svc_rust = mono.join("services").join("auth");
+    let svc_py = mono.join("services").join("ml");
+    let deep = svc_rust.join("src");
+    fs::create_dir_all(mono.join(".git")).unwrap();
+    fs::create_dir_all(&deep).unwrap();
+    fs::create_dir_all(&svc_py).unwrap();
+    fs::write(svc_rust.join("Cargo.toml"), "[package]\nname = \"auth\"\n").unwrap();
+    fs::write(svc_py.join("pyproject.toml"), "[project]\nname = \"ml\"\n").unwrap();
+
+    assert_eq!(
+        detect_workspace_kind(&mono),
+        Some(WorkspaceKind::GitMonorepo)
+    );
+
+    // Bottom-up project root stops at services/auth
+    assert_eq!(
+        find_project_root(&deep).unwrap().canonicalize().unwrap(),
+        svc_rust.canonicalize().unwrap()
+    );
+    // Workspace root resolves to poly-mono
+    assert_eq!(
+        find_workspace_root(&deep).unwrap().canonicalize().unwrap(),
+        mono.canonicalize().unwrap()
+    );
+}
