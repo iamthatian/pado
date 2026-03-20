@@ -57,6 +57,9 @@ Configuration & Diagnostics:
 {options}{after-help}
 ")]
 pub struct Cli {
+    #[arg(long, short = 'w', help = "Resolve enclosing workspace/monorepo root")]
+    pub workspace: bool,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
@@ -270,9 +273,13 @@ impl Run for Cli {
                 let config = pado::GlobalConfig::load().unwrap_or_default();
                 let cwd = env::current_dir().context("failed to get current directory")?;
 
-                let root =
+                let root = if self.workspace {
+                    libpado::find_workspace_root_with_markers(&cwd, &config.markers.additional)
+                        .context("no project or workspace root found")?
+                } else {
                     libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
-                        .context("no project root found")?;
+                        .context("no project root found")?
+                };
 
                 if config.behavior.auto_add_on_cd
                     && !pado::is_excluded(&root, &config.effective_exclude_dirs())

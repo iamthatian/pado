@@ -282,6 +282,12 @@ pub fn get_global_config_path() -> Result<PathBuf, PadoError> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectConfig {
     #[serde(default)]
+    pub language: Option<String>,
+
+    #[serde(default)]
+    pub workspace: Option<bool>,
+
+    #[serde(default)]
     pub commands: HashMap<String, String>,
 }
 
