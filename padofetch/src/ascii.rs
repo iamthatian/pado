@@ -94,7 +94,7 @@ pub fn logo_for_project_type(pt: &ProjectType) -> &'static AsciiLogo {
     .unwrap_or(PADO_FALLBACK)
 }
 
-fn is_non_code_format(lang_name: &str) -> bool {
+pub(crate) fn is_non_code_format(lang_name: &str) -> bool {
     matches!(
         lang_name.to_ascii_lowercase().as_str(),
         "json"

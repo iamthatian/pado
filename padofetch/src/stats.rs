@@ -22,12 +22,27 @@ pub struct ProjectStats {
     pub total_blanks: usize,
 }
 
+const IGNORED_DIRS: &[&str] = &[
+    "vendor",
+    "third_party",
+    "node_modules",
+    "dist",
+    "build",
+    "target",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".next",
+    ".nuxt",
+    "coverage",
+];
+
 pub fn get_language_stats(root: &Path) -> Result<ProjectStats> {
     use tokei::{Config, Languages};
 
     let config = Config::default();
     let mut languages = Languages::new();
-    languages.get_statistics(&[root], &[], &config);
+    languages.get_statistics(&[root], IGNORED_DIRS, &config);
 
     let mut lang_stats = Vec::new();
     let mut total_lines = 0;
