@@ -563,3 +563,213 @@ fn test_git_monorepo_and_find_workspace_root_from_member() {
         mono.canonicalize().unwrap()
     );
 }
+
+#[test]
+fn test_declarative_project_type_rules_order_and_predicates() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("Gemfile"), "").unwrap();
+    fs::write(tmp.path().join("application.yml"), "").unwrap();
+    fs::create_dir(tmp.path().join(".git")).unwrap();
+    fs::create_dir(tmp.path().join("debian")).unwrap();
+    fs::write(tmp.path().join("debian/control"), "").unwrap();
+    fs::create_dir(tmp.path().join(".bloop")).unwrap();
+    fs::write(tmp.path().join(".bloop/bloop.settings.json"), "{}").unwrap();
+    fs::write(tmp.path().join("pkg.rockspec"), "").unwrap();
+
+    let entries = RootEntries::scan(tmp.path()).unwrap();
+    let types = detect_project_types_from_entries(tmp.path(), &entries);
+    assert_eq!(types, detect_project_types(tmp.path()));
+    assert_eq!(
+        types,
+        vec![
+            ProjectType::Kotlin,
+            ProjectType::Rails,
+            ProjectType::Ruby,
+            ProjectType::Lua,
+            ProjectType::Debian,
+            ProjectType::Git,
+        ]
+    );
+}
+
+#[test]
+fn test_exclude_matcher_and_project_config_shared() {
+    let tmp = TempDir::new().unwrap();
+    let blocked = tmp.path().join("scratch");
+    let nested = blocked.join("sub");
+    fs::create_dir_all(&nested).unwrap();
+
+    let patterns = vec![
+        blocked.to_string_lossy().to_string(),
+        "**/node_modules/**".to_string(),
+    ];
+    let matcher = ExcludeMatcher::new(&patterns);
+    assert!(matcher.is_excluded(&blocked));
+    assert!(matcher.is_excluded(&nested));
+    assert!(matcher.is_excluded(std::path::Path::new("/a/node_modules/pkg")));
+    assert!(!matcher.is_excluded(std::path::Path::new("/a/src")));
+
+    assert_eq!(expand_tilde("/plain/path"), "/plain/path");
+
+    // ProjectConfig strict parse policy
+    let proj = tmp.path().join("proj");
+    fs::create_dir(&proj).unwrap();
+    assert!(ProjectConfig::load(&proj).unwrap().is_none());
+
+    fs::write(
+        proj.join(".pado.toml"),
+        "language = \"rust\"\nworkspace = true\n[commands]\ncheck = \"cargo check\"\n",
+    )
+    .unwrap();
+    let cfg = ProjectConfig::load(&proj).unwrap().unwrap();
+    assert_eq!(cfg.language.as_deref(), Some("rust"));
+    assert_eq!(cfg.workspace, Some(true));
+    assert_eq!(cfg.get_command("check"), Some("cargo check"));
+
+    fs::write(proj.join(".pado.toml"), "not valid = [toml").unwrap();
+    assert!(matches!(
+        ProjectConfig::load(&proj),
+        Err(PadoError::ConfigParse(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_root_entries_broken_symlinks_and_symlinked_manifests() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("proj");
+    fs::create_dir(&root).unwrap();
+
+    // Broken symlinks for exact marker, extension marker, and subpath parent
+    symlink(tmp.path().join("missing-cargo"), root.join("Cargo.toml")).unwrap();
+    symlink(tmp.path().join("missing-git"), root.join(".git")).unwrap();
+    symlink(tmp.path().join("missing-tf"), root.join("main.tf")).unwrap();
+    symlink(tmp.path().join("missing-debian"), root.join("debian")).unwrap();
+
+    let broken_entries = RootEntries::scan(&root).unwrap();
+    assert!(!broken_entries.contains("Cargo.toml"));
+    assert!(!broken_entries.contains(".git"));
+    assert!(!broken_entries.has_extension(".tf"));
+    assert!(!broken_entries.contains("debian"));
+    assert_eq!(
+        BuildSystem::detect_from_entries(&broken_entries),
+        BuildSystem::Unknown
+    );
+    assert!(detect_project_types_from_entries(&root, &broken_entries).is_empty());
+    assert_eq!(
+        detect_workspace_kind_from_entries(&root, &broken_entries),
+        None
+    );
+
+    // Valid symlinked manifest file (workspace Cargo.toml)
+    let real_dir = tmp.path().join("real");
+    fs::create_dir(&real_dir).unwrap();
+    let real_cargo = real_dir.join("Cargo.toml");
+    fs::write(&real_cargo, "[workspace]\nmembers = [\"a\"]\n").unwrap();
+    fs::remove_file(root.join("Cargo.toml")).unwrap();
+    symlink(&real_cargo, root.join("Cargo.toml")).unwrap();
+
+    let valid_entries = RootEntries::scan(&root).unwrap();
+    assert!(valid_entries.contains("Cargo.toml"));
+    assert_eq!(BuildSystem::detect(&root), BuildSystem::Cargo);
+    assert_eq!(detect_project_types(&root), vec![ProjectType::Rust]);
+    assert_eq!(detect_workspace_kind(&root), Some(WorkspaceKind::Cargo));
+
+    // Symlinked debian directory containing control
+    let real_debian = real_dir.join("debian");
+    fs::create_dir(&real_debian).unwrap();
+    fs::write(real_debian.join("control"), "Source: demo\n").unwrap();
+    fs::remove_file(root.join("debian")).unwrap();
+    symlink(&real_debian, root.join("debian")).unwrap();
+
+    let debian_entries = RootEntries::scan(&root).unwrap();
+    assert!(debian_entries.contains("debian"));
+    assert_eq!(
+        detect_project_types_from_entries(&root, &debian_entries),
+        vec![ProjectType::Rust, ProjectType::Debian]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_root_entries_directory_matching_marker_names() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("dir-markers");
+    fs::create_dir(&root).unwrap();
+
+    // Directories with manifest names match Path::exists()-based BuildSystem & ProjectType
+    // detection, but must NOT be treated as workspace manifests by detect_workspace_kind.
+    fs::create_dir(root.join("Cargo.toml")).unwrap();
+    fs::create_dir(root.join("pnpm-workspace.yaml")).unwrap();
+
+    // A regular file named `debian` must not satisfy the `debian/control` subpath rule.
+    fs::write(root.join("debian"), "not a directory").unwrap();
+
+    // A symlink pointing to a directory named `package.json` behaves like a directory marker.
+    let pkg_dir = tmp.path().join("pkg-dir");
+    fs::create_dir(&pkg_dir).unwrap();
+    symlink(&pkg_dir, root.join("package.json")).unwrap();
+
+    let entries = RootEntries::scan(&root).unwrap();
+    assert!(entries.contains("Cargo.toml"));
+    assert!(entries.contains("pnpm-workspace.yaml"));
+    assert!(entries.contains("package.json"));
+    assert!(entries.contains("debian"));
+
+    assert_eq!(BuildSystem::detect(&root), BuildSystem::Cargo);
+    assert_eq!(
+        detect_project_types_from_entries(&root, &entries),
+        vec![ProjectType::Rust, ProjectType::Node]
+    );
+    assert_eq!(detect_workspace_kind_from_entries(&root, &entries), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_root_entries_inaccessible_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let locked = tmp.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("Cargo.toml"), "[package]\nname = \"secret\"\n").unwrap();
+
+    let orig_perms = fs::metadata(&locked).unwrap().permissions();
+    let mut no_access = orig_perms.clone();
+    no_access.set_mode(0o000);
+    fs::set_permissions(&locked, no_access).unwrap();
+
+    // Skip assertions if running with privileges that bypass 0o000 (e.g. root in containers).
+    let can_read = RootEntries::scan(&locked).is_ok();
+    if !can_read {
+        let err = RootEntries::scan(&locked).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(BuildSystem::detect(&locked), BuildSystem::Unknown);
+        assert!(detect_project_types(&locked).is_empty());
+        assert_eq!(detect_workspace_kind(&locked), None);
+    }
+
+    fs::set_permissions(&locked, orig_perms).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn test_exclude_matcher_with_canonical_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = TempDir::new().unwrap();
+    let real_excl = tmp.path().join("real-excl");
+    fs::create_dir_all(&real_excl).unwrap();
+    let link = tmp.path().join("link-to-excl");
+    symlink(&real_excl, &link).unwrap();
+
+    let matcher = ExcludeMatcher::new(&[real_excl.to_string_lossy().to_string()]);
+    assert!(!matcher.matches_lexical(&link));
+    let canon = link.canonicalize().unwrap();
+    assert!(matcher.is_excluded_with_canonical(&link, &canon));
+    assert!(matcher.is_excluded(&link));
+}

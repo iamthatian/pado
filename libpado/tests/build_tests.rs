@@ -221,3 +221,64 @@ fn test_build_system_nix() {
     assert_eq!(build_sys.test_command(), Some("nix flake check"));
     assert_eq!(build_sys.run_command(), Some("nix run"));
 }
+
+#[test]
+fn test_build_system_as_str_and_entries_parity() {
+    let all = [
+        (BuildSystem::Cargo, "cargo"),
+        (BuildSystem::Npm, "npm"),
+        (BuildSystem::Yarn, "yarn"),
+        (BuildSystem::Pnpm, "pnpm"),
+        (BuildSystem::Bun, "bun"),
+        (BuildSystem::Make, "make"),
+        (BuildSystem::CMake, "cmake"),
+        (BuildSystem::Maven, "maven"),
+        (BuildSystem::Gradle, "gradle"),
+        (BuildSystem::Poetry, "poetry"),
+        (BuildSystem::Pip, "pip"),
+        (BuildSystem::Uv, "uv"),
+        (BuildSystem::Go, "go"),
+        (BuildSystem::Mix, "mix"),
+        (BuildSystem::Sbt, "sbt"),
+        (BuildSystem::Swift, "swift"),
+        (BuildSystem::Dotnet, "dotnet"),
+        (BuildSystem::Stack, "stack"),
+        (BuildSystem::Cabal, "cabal"),
+        (BuildSystem::Dune, "dune"),
+        (BuildSystem::Zig, "zig"),
+        (BuildSystem::Terraform, "terraform"),
+        (BuildSystem::Luarocks, "luarocks"),
+        (BuildSystem::Nix, "nix"),
+        (BuildSystem::Unknown, "unknown"),
+    ];
+    for (bs, expected) in all {
+        assert_eq!(bs.as_str(), expected);
+    }
+
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("package.json"), "{}").unwrap();
+    fs::write(tmp.path().join("pnpm-lock.yaml"), "").unwrap();
+    let entries = RootEntries::scan(tmp.path()).unwrap();
+    assert_eq!(
+        BuildSystem::detect_from_entries(&entries),
+        BuildSystem::detect(tmp.path())
+    );
+    assert_eq!(
+        BuildSystem::detect_from_entries(&entries),
+        BuildSystem::Pnpm
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_build_system_ignores_broken_symlink_marker() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = TempDir::new().unwrap();
+    symlink(
+        tmp.path().join("missing-target"),
+        tmp.path().join("Cargo.toml"),
+    )
+    .unwrap();
+    assert_eq!(BuildSystem::detect(tmp.path()), BuildSystem::Unknown);
+}

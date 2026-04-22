@@ -10,11 +10,19 @@ repository.workspace = true
 keywords = ["cli", "project", "detection"]
 categories = ["command-line-utilities", "development-tools"]
 
+[features]
+default = []
+vcs-git = ["dep:gix"]
+
 [dependencies]
 phf.workspace = true
 thiserror.workspace = true
 ignore.workspace = true
 globset.workspace = true
+serde.workspace = true
+toml.workspace = true
+dirs.workspace = true
+gix = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
@@ -24,3 +32,8 @@ proptest.workspace = true
 [[bench]]
 name = "benchmarks"
 harness = false
+
+[[bench]]
+name = "vcs_benchmarks"
+harness = false
+required-features = ["vcs-git"]

@@ -1,7 +1,7 @@
+use crate::project::RootEntries;
 use std::path::Path;
 
-// TODO: Add behavior for extended project types
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuildSystem {
     Cargo,
     Npm,
@@ -31,10 +31,21 @@ pub enum BuildSystem {
 }
 
 impl BuildSystem {
+    /// Detects the primary build system at `root` using a single directory scan.
     pub fn detect(root: &Path) -> Self {
+        let Ok(entries) = RootEntries::scan(root) else {
+            return BuildSystem::Unknown;
+        };
+        Self::detect_from_entries(&entries)
+    }
+
+    /// Detects the primary build system from a pre-scanned [`RootEntries`] snapshot.
+    ///
+    /// Marker precedence is deterministic and independent of filesystem iteration order.
+    pub fn detect_from_entries(entries: &RootEntries) -> Self {
         use BuildSystem::*;
 
-        // NOTE: Order matters
+        // NOTE: Precedence order is intentional and preserved across refactors.
         static FIXED: &[(BuildSystem, &[&str])] = &[
             (Cargo, &["Cargo.toml"]),
             (Uv, &["uv.lock"]),
@@ -54,58 +65,73 @@ impl BuildSystem {
             (Make, &["Makefile", "makefile"]),
         ];
 
-        for (system, files) in FIXED {
-            if files.iter().any(|f| root.join(f).exists()) {
-                return system.clone();
+        for &(system, files) in FIXED {
+            if files.iter().any(|f| entries.contains(f)) {
+                return system;
             }
         }
 
-        if root.join("package.json").exists() {
-            return if root.join("bun.lockb").exists() {
+        if entries.contains("package.json") {
+            return if entries.contains("bun.lockb") {
                 Bun
-            } else if root.join("pnpm-lock.yaml").exists() {
+            } else if entries.contains("pnpm-lock.yaml") {
                 Pnpm
-            } else if root.join("yarn.lock").exists() {
+            } else if entries.contains("yarn.lock") {
                 Yarn
             } else {
                 Npm
             };
         }
 
-        if Self::has_extension(root, &[".csproj", ".fsproj", ".sln"])
-            || root.join("global.json").exists()
+        if entries.has_any_extension(&[".csproj", ".fsproj", ".sln"])
+            || entries.contains("global.json")
         {
             return Dotnet;
         }
 
-        if Self::has_extension(root, &[".cabal"]) {
+        if entries.has_extension(".cabal") {
             return Cabal;
         }
 
-        if Self::has_extension(root, &[".tf"]) || root.join(".terraform").exists() {
+        if entries.has_extension(".tf") || entries.contains(".terraform") {
             return Terraform;
         }
 
-        if Self::has_extension(root, &[".rockspec"]) {
+        if entries.has_extension(".rockspec") {
             return Luarocks;
         }
 
         Unknown
     }
 
-    fn has_extension(root: &Path, exts: &[&str]) -> bool {
-        std::fs::read_dir(root)
-            .ok()
-            .map(|entries| {
-                entries.filter_map(|e| e.ok()).any(|entry| {
-                    entry
-                        .file_name()
-                        .to_str()
-                        .map(|name| exts.iter().any(|ext| name.ends_with(ext)))
-                        .unwrap_or(false)
-                })
-            })
-            .unwrap_or(false)
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BuildSystem::Cargo => "cargo",
+            BuildSystem::Npm => "npm",
+            BuildSystem::Yarn => "yarn",
+            BuildSystem::Pnpm => "pnpm",
+            BuildSystem::Bun => "bun",
+            BuildSystem::Make => "make",
+            BuildSystem::CMake => "cmake",
+            BuildSystem::Maven => "maven",
+            BuildSystem::Gradle => "gradle",
+            BuildSystem::Poetry => "poetry",
+            BuildSystem::Pip => "pip",
+            BuildSystem::Uv => "uv",
+            BuildSystem::Go => "go",
+            BuildSystem::Mix => "mix",
+            BuildSystem::Sbt => "sbt",
+            BuildSystem::Swift => "swift",
+            BuildSystem::Dotnet => "dotnet",
+            BuildSystem::Stack => "stack",
+            BuildSystem::Cabal => "cabal",
+            BuildSystem::Dune => "dune",
+            BuildSystem::Zig => "zig",
+            BuildSystem::Terraform => "terraform",
+            BuildSystem::Luarocks => "luarocks",
+            BuildSystem::Nix => "nix",
+            BuildSystem::Unknown => "unknown",
+        }
     }
 
     pub fn build_command(&self) -> Option<&str> {

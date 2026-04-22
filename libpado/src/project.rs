@@ -1,11 +1,19 @@
 use crate::error::PadoError;
+use crate::exclude::COMMON_IGNORED_DIRS;
 use globset::{Glob, GlobSetBuilder};
 use ignore::WalkBuilder;
 use phf::{Set, phf_set};
 use std::{
+    collections::HashSet,
     io,
     path::{Path, PathBuf},
 };
+
+/// Directory names skipped during recursive project discovery.
+///
+/// Kept as a separate policy constant from source-statistics ignore lists even
+/// when sharing [`COMMON_IGNORED_DIRS`] defaults.
+pub const DISCOVERY_IGNORED_DIRS: &[&str] = COMMON_IGNORED_DIRS;
 
 pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // VCS
@@ -17,8 +25,19 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     "_darcs",
     ".pijul",
     ".svn",
+    "_svn",
     ".sl",
     ".jj",
+    ".plastic",
+    ".p4config",
+    ".got",
+    ".diversion",
+    ".osc",
+    ".citc",
+    "_MTN",
+    ".bk",
+    "$tf",
+    ".tfvc",
     ".cvsignore",
     ".gitignore",
     ".gitattributes",
@@ -251,7 +270,64 @@ pub static PROJECT_SUBPATHS: &[&str] = &[
     "debian/control",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Lightweight snapshot of top-level entries in a project root directory.
+///
+/// Allows multiple detectors (project types, build system, workspace kind, health checks)
+/// to consume a single `read_dir` pass instead of issuing redundant directory scans or
+/// per-marker `stat` calls.
+#[derive(Debug, Clone, Default)]
+pub struct RootEntries {
+    names: HashSet<String>,
+}
+
+impl RootEntries {
+    /// Scans the immediate entries of `root` in a single `read_dir` pass.
+    ///
+    /// Preserves `Path::exists()` symlink semantics: broken symlinks are excluded
+    /// while non-symlink entries avoid extra `stat` calls.
+    pub fn scan(root: &Path) -> io::Result<Self> {
+        let mut names = HashSet::new();
+        for entry in root.read_dir()? {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let fname = entry.file_name();
+            let Some(name) = fname.to_str() else {
+                continue;
+            };
+            if entry.file_type().map(|ft| ft.is_symlink()).unwrap_or(true) && !entry.path().exists()
+            {
+                continue;
+            }
+            names.insert(name.to_string());
+        }
+        Ok(Self { names })
+    }
+
+    #[inline]
+    pub fn contains(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    #[inline]
+    pub fn contains_any(&self, candidates: &[&str]) -> bool {
+        candidates.iter().any(|name| self.names.contains(*name))
+    }
+
+    #[inline]
+    pub fn has_extension(&self, ext: &str) -> bool {
+        self.names.iter().any(|name| name.ends_with(ext))
+    }
+
+    #[inline]
+    pub fn has_any_extension(&self, exts: &[&str]) -> bool {
+        self.names
+            .iter()
+            .any(|name| exts.iter().any(|ext| name.ends_with(ext)))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectType {
     Rust,
     Node,
@@ -332,7 +408,162 @@ impl ProjectType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProjectTypeRule {
+    project_type: ProjectType,
+    any_files: &'static [&'static str],
+    all_files: &'static [&'static str],
+    any_extensions: &'static [&'static str],
+    subpath: Option<(&'static str, &'static str)>,
+}
+
+impl ProjectTypeRule {
+    const fn files(project_type: ProjectType, any_files: &'static [&'static str]) -> Self {
+        Self {
+            project_type,
+            any_files,
+            all_files: &[],
+            any_extensions: &[],
+            subpath: None,
+        }
+    }
+
+    const fn files_or_exts(
+        project_type: ProjectType,
+        any_files: &'static [&'static str],
+        any_extensions: &'static [&'static str],
+    ) -> Self {
+        Self {
+            project_type,
+            any_files,
+            all_files: &[],
+            any_extensions,
+            subpath: None,
+        }
+    }
+
+    const fn all_files(project_type: ProjectType, all_files: &'static [&'static str]) -> Self {
+        Self {
+            project_type,
+            any_files: &[],
+            all_files,
+            any_extensions: &[],
+            subpath: None,
+        }
+    }
+
+    const fn subpath(
+        project_type: ProjectType,
+        top_entry: &'static str,
+        rel_subpath: &'static str,
+    ) -> Self {
+        Self {
+            project_type,
+            any_files: &[],
+            all_files: &[],
+            any_extensions: &[],
+            subpath: Some((top_entry, rel_subpath)),
+        }
+    }
+
+    fn matches(&self, root: &Path, entries: &RootEntries) -> bool {
+        if !self.all_files.is_empty() && self.all_files.iter().all(|f| entries.contains(f)) {
+            return true;
+        }
+        if !self.any_files.is_empty() && entries.contains_any(self.any_files) {
+            return true;
+        }
+        if !self.any_extensions.is_empty() && entries.has_any_extension(self.any_extensions) {
+            return true;
+        }
+        if let Some((top_entry, rel_subpath)) = self.subpath
+            && entries.contains(top_entry)
+            && root.join(rel_subpath).exists()
+        {
+            return true;
+        }
+        false
+    }
+}
+
+/// Declarative project-type detection table in deterministic output order.
+static PROJECT_TYPE_RULES: &[ProjectTypeRule] = &[
+    ProjectTypeRule::files(ProjectType::Rust, &["Cargo.toml"]),
+    ProjectTypeRule::files(
+        ProjectType::Node,
+        &["package.json", "pnpm-workspace.yaml", "bun.lockb"],
+    ),
+    ProjectTypeRule::files(
+        ProjectType::Python,
+        &[
+            "uv.lock",
+            "pyproject.toml",
+            "setup.py",
+            "requirements.txt",
+            "Pipfile",
+            "Pipfile.lock",
+        ],
+    ),
+    ProjectTypeRule::files(ProjectType::Go, &["go.mod"]),
+    ProjectTypeRule::files(
+        ProjectType::Java,
+        &[
+            "pom.xml",
+            "build.gradle",
+            "build.gradle.kts",
+            "settings.gradle",
+            "settings.gradle.kts",
+        ],
+    ),
+    ProjectTypeRule::files(ProjectType::Scala, &["build.sbt"]),
+    ProjectTypeRule::subpath(ProjectType::Kotlin, ".bloop", ".bloop/bloop.settings.json"),
+    ProjectTypeRule::all_files(ProjectType::Rails, &["Gemfile", "application.yml"]),
+    ProjectTypeRule::files(ProjectType::Ruby, &["Gemfile"]),
+    ProjectTypeRule::files(ProjectType::PHP, &["composer.json"]),
+    ProjectTypeRule::files(ProjectType::Elixir, &["mix.exs"]),
+    ProjectTypeRule::files(ProjectType::Swift, &["Package.swift"]),
+    ProjectTypeRule::files_or_exts(
+        ProjectType::Dotnet,
+        &["global.json"],
+        &[".csproj", ".sln", ".fsproj", ".vbproj"],
+    ),
+    ProjectTypeRule::files_or_exts(ProjectType::Haskell, &["stack.yaml"], &[".cabal"]),
+    ProjectTypeRule::files(ProjectType::OCaml, &["dune", "dune-project", "opam"]),
+    ProjectTypeRule::files(ProjectType::Zig, &["build.zig"]),
+    ProjectTypeRule::files_or_exts(ProjectType::Terraform, &[".terraform"], &[".tf"]),
+    ProjectTypeRule::files_or_exts(ProjectType::Lua, &[], &[".rockspec"]),
+    ProjectTypeRule::files(ProjectType::Nix, &["flake.nix", "default.nix", "shell.nix"]),
+    ProjectTypeRule::files(
+        ProjectType::Docker,
+        &["Dockerfile", "docker-compose.yml", "docker-compose.yaml"],
+    ),
+    ProjectTypeRule::files(ProjectType::Bazel, &["WORKSPACE"]),
+    ProjectTypeRule::files(ProjectType::C, &["Makefile", "makefile", "GNUMakefile"]),
+    ProjectTypeRule::files(
+        ProjectType::CMake,
+        &[
+            "CMakeLists.txt",
+            "CMakePresets.json",
+            "CMakeUserPresets.json",
+        ],
+    ),
+    ProjectTypeRule::files(
+        ProjectType::Clojure,
+        &["project.clj", "deps.edn", "build.boot"],
+    ),
+    ProjectTypeRule::files(ProjectType::Dart, &["pubspec.yaml"]),
+    ProjectTypeRule::files(ProjectType::Elm, &["elm.json"]),
+    ProjectTypeRule::files(ProjectType::Julia, &["Project.toml"]),
+    ProjectTypeRule::files(ProjectType::Crystal, &["shard.yml"]),
+    ProjectTypeRule::files(ProjectType::R, &["DESCRIPTION"]),
+    ProjectTypeRule::subpath(ProjectType::Debian, "debian", "debian/control"),
+    ProjectTypeRule::files(
+        ProjectType::Emacs,
+        &["Cask", "Eask", "Eldev", "Eldev-local"],
+    ),
+    ProjectTypeRule::files(ProjectType::Git, &[".git"]),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceKind {
     Cargo,
     Pnpm,
@@ -346,6 +577,7 @@ pub enum WorkspaceKind {
     Bazel,
     Gradle,
     GitMonorepo,
+    VcsMonorepo,
 }
 
 impl WorkspaceKind {
@@ -363,6 +595,7 @@ impl WorkspaceKind {
             WorkspaceKind::Bazel => "bazel",
             WorkspaceKind::Gradle => "gradle",
             WorkspaceKind::GitMonorepo => "git-monorepo",
+            WorkspaceKind::VcsMonorepo => "vcs-monorepo",
         }
     }
 }
@@ -371,6 +604,7 @@ impl WorkspaceKind {
 pub struct ProjectInfo {
     pub root: PathBuf,
     pub project_types: Vec<ProjectType>,
+    pub vcs: Option<crate::vcs::Vcs>,
     pub file_count: usize,
     pub monorepo: bool,
     pub workspace_kind: Option<WorkspaceKind>,
@@ -465,11 +699,13 @@ pub fn find_workspace_root_with_markers(
     let mut workspace_root: Option<PathBuf> = None;
 
     for ancestor in start.ancestors() {
-        if detect_workspace_kind(ancestor).is_some() {
-            workspace_root = Some(ancestor.to_path_buf());
-        }
-        if ancestor.join(".git").exists() {
-            break;
+        if let Ok(entries) = RootEntries::scan(ancestor) {
+            if detect_workspace_kind_from_entries(ancestor, &entries).is_some() {
+                workspace_root = Some(ancestor.to_path_buf());
+            }
+            if crate::vcs::has_any_vcs_marker(&entries) {
+                break;
+            }
         }
     }
 
@@ -489,263 +725,84 @@ pub fn is_project_root_with_markers(path: &Path, additional_markers: &[String]) 
     contains_project_file_with_markers(path, additional_markers).unwrap_or(false)
 }
 
-#[allow(clippy::cognitive_complexity)]
-pub fn detect_project_types(root: &Path) -> Vec<ProjectType> {
-    let Ok(entries) = root.read_dir() else {
-        return Vec::new();
-    };
-
-    let mut rust = false;
-    let mut node = false;
-    let mut python = false;
-    let mut go = false;
-    let mut java = false;
-    let mut scala = false;
-    let mut has_bloop_dir = false;
-    let mut gemfile = false;
-    let mut application_yml = false;
-    let mut php = false;
-    let mut elixir = false;
-    let mut swift = false;
-    let mut dotnet = false;
-    let mut haskell = false;
-    let mut ocaml = false;
-    let mut zig = false;
-    let mut terraform = false;
-    let mut lua = false;
-    let mut nix = false;
-    let mut docker = false;
-    let mut bazel = false;
-    let mut c = false;
-    let mut cmake = false;
-    let mut clojure = false;
-    let mut dart = false;
-    let mut elm = false;
-    let mut julia = false;
-    let mut crystal = false;
-    let mut r_lang = false;
-    let mut has_debian_dir = false;
-    let mut emacs = false;
-    let mut git = false;
-
-    for entry in entries.flatten() {
-        let fname = entry.file_name();
-        let Some(name) = fname.to_str() else {
-            continue;
-        };
-
-        match name {
-            "Cargo.toml" => rust = true,
-            "package.json" | "pnpm-workspace.yaml" | "bun.lockb" => node = true,
-            "uv.lock" | "pyproject.toml" | "setup.py" | "requirements.txt" | "Pipfile"
-            | "Pipfile.lock" => python = true,
-            "go.mod" => go = true,
-            "pom.xml"
-            | "build.gradle"
-            | "build.gradle.kts"
-            | "settings.gradle"
-            | "settings.gradle.kts" => java = true,
-            "build.sbt" => scala = true,
-            ".bloop" => has_bloop_dir = true,
-            "Gemfile" => gemfile = true,
-            "application.yml" => application_yml = true,
-            "composer.json" => php = true,
-            "mix.exs" => elixir = true,
-            "Package.swift" => swift = true,
-            "global.json" => dotnet = true,
-            "stack.yaml" => haskell = true,
-            "dune" | "dune-project" | "opam" => ocaml = true,
-            "build.zig" => zig = true,
-            ".terraform" => terraform = true,
-            "flake.nix" | "default.nix" | "shell.nix" => nix = true,
-            "Dockerfile" | "docker-compose.yml" | "docker-compose.yaml" => docker = true,
-            "WORKSPACE" => bazel = true,
-            "Makefile" | "makefile" | "GNUMakefile" => c = true,
-            "CMakeLists.txt" | "CMakePresets.json" | "CMakeUserPresets.json" => cmake = true,
-            "project.clj" | "deps.edn" | "build.boot" => clojure = true,
-            "pubspec.yaml" => dart = true,
-            "elm.json" => elm = true,
-            "Project.toml" => julia = true,
-            "shard.yml" => crystal = true,
-            "DESCRIPTION" => r_lang = true,
-            "debian" => has_debian_dir = true,
-            "Cask" | "Eask" | "Eldev" | "Eldev-local" => emacs = true,
-            ".git" => git = true,
-            _ => {}
-        }
-
-        if !dotnet
-            && (name.ends_with(".csproj")
-                || name.ends_with(".sln")
-                || name.ends_with(".fsproj")
-                || name.ends_with(".vbproj"))
-        {
-            dotnet = true;
-        }
-        if !haskell && name.ends_with(".cabal") {
-            haskell = true;
-        }
-        if !terraform && name.ends_with(".tf") {
-            terraform = true;
-        }
-        if !lua && name.ends_with(".rockspec") {
-            lua = true;
-        }
-    }
-
-    let mut types = Vec::new();
-    if rust {
-        types.push(ProjectType::Rust);
-    }
-    if node {
-        types.push(ProjectType::Node);
-    }
-    if python {
-        types.push(ProjectType::Python);
-    }
-    if go {
-        types.push(ProjectType::Go);
-    }
-    if java {
-        types.push(ProjectType::Java);
-    }
-    if scala {
-        types.push(ProjectType::Scala);
-    }
-    if has_bloop_dir && root.join(".bloop/bloop.settings.json").exists() {
-        types.push(ProjectType::Kotlin);
-    }
-    if gemfile {
-        if application_yml {
-            types.push(ProjectType::Rails);
-        }
-        types.push(ProjectType::Ruby);
-    }
-    if php {
-        types.push(ProjectType::PHP);
-    }
-    if elixir {
-        types.push(ProjectType::Elixir);
-    }
-    if swift {
-        types.push(ProjectType::Swift);
-    }
-    if dotnet {
-        types.push(ProjectType::Dotnet);
-    }
-    if haskell {
-        types.push(ProjectType::Haskell);
-    }
-    if ocaml {
-        types.push(ProjectType::OCaml);
-    }
-    if zig {
-        types.push(ProjectType::Zig);
-    }
-    if terraform {
-        types.push(ProjectType::Terraform);
-    }
-    if lua {
-        types.push(ProjectType::Lua);
-    }
-    if nix {
-        types.push(ProjectType::Nix);
-    }
-    if docker {
-        types.push(ProjectType::Docker);
-    }
-    if bazel {
-        types.push(ProjectType::Bazel);
-    }
-    if c {
-        types.push(ProjectType::C);
-    }
-    if cmake {
-        types.push(ProjectType::CMake);
-    }
-    if clojure {
-        types.push(ProjectType::Clojure);
-    }
-    if dart {
-        types.push(ProjectType::Dart);
-    }
-    if elm {
-        types.push(ProjectType::Elm);
-    }
-    if julia {
-        types.push(ProjectType::Julia);
-    }
-    if crystal {
-        types.push(ProjectType::Crystal);
-    }
-    if r_lang {
-        types.push(ProjectType::R);
-    }
-    if has_debian_dir && root.join("debian/control").exists() {
-        types.push(ProjectType::Debian);
-    }
-    if emacs {
-        types.push(ProjectType::Emacs);
-    }
-    if git {
-        types.push(ProjectType::Git);
-    }
-
-    types
+/// Detects project types at `root` from a pre-scanned [`RootEntries`] snapshot.
+pub fn detect_project_types_from_entries(root: &Path, entries: &RootEntries) -> Vec<ProjectType> {
+    PROJECT_TYPE_RULES
+        .iter()
+        .filter(|rule| rule.matches(root, entries))
+        .map(|rule| rule.project_type)
+        .collect()
 }
 
-/// Detects whether `root` is a workspace or monorepo and identifies its kind from manifests.
-pub fn detect_workspace_kind(root: &Path) -> Option<WorkspaceKind> {
-    if root.join("pnpm-workspace.yaml").is_file() {
-        return Some(WorkspaceKind::Pnpm);
-    }
-    if root.join("turbo.json").is_file() {
-        return Some(WorkspaceKind::Turbo);
-    }
-    if root.join("nx.json").is_file() {
-        return Some(WorkspaceKind::Nx);
-    }
-    if root.join("lerna.json").is_file() {
-        return Some(WorkspaceKind::Lerna);
-    }
-    if root.join("rush.json").is_file() {
-        return Some(WorkspaceKind::Rush);
-    }
-    if root.join("go.work").is_file() {
-        return Some(WorkspaceKind::Go);
-    }
-    if root.join("MODULE.bazel").is_file() || root.join("WORKSPACE").is_file() {
-        return Some(WorkspaceKind::Bazel);
+pub fn detect_project_types(root: &Path) -> Vec<ProjectType> {
+    let Ok(entries) = RootEntries::scan(root) else {
+        return Vec::new();
+    };
+    detect_project_types_from_entries(root, &entries)
+}
+
+/// Detects whether `root` is a workspace or monorepo from a pre-scanned [`RootEntries`] snapshot.
+pub fn detect_workspace_kind_from_entries(
+    root: &Path,
+    entries: &RootEntries,
+) -> Option<WorkspaceKind> {
+    static FIXED_WORKSPACES: &[(WorkspaceKind, &[&str])] = &[
+        (WorkspaceKind::Pnpm, &["pnpm-workspace.yaml"]),
+        (WorkspaceKind::Turbo, &["turbo.json"]),
+        (WorkspaceKind::Nx, &["nx.json"]),
+        (WorkspaceKind::Lerna, &["lerna.json"]),
+        (WorkspaceKind::Rush, &["rush.json"]),
+        (WorkspaceKind::Go, &["go.work"]),
+        (WorkspaceKind::Bazel, &["MODULE.bazel", "WORKSPACE"]),
+    ];
+
+    for &(kind, files) in FIXED_WORKSPACES {
+        if files
+            .iter()
+            .any(|f| entries.contains(f) && root.join(f).is_file())
+        {
+            return Some(kind);
+        }
     }
 
-    let cargo_toml = root.join("Cargo.toml");
-    if cargo_toml.is_file()
-        && let Ok(contents) = std::fs::read_to_string(cargo_toml)
-        && contents.lines().any(|line| {
-            let t = line.trim_start();
-            t.starts_with("[workspace]") || t.starts_with("[workspace.")
-        })
-    {
-        return Some(WorkspaceKind::Cargo);
+    if entries.contains("Cargo.toml") {
+        let cargo_toml = root.join("Cargo.toml");
+        if cargo_toml.is_file()
+            && let Ok(contents) = std::fs::read_to_string(cargo_toml)
+            && contents.lines().any(|line| {
+                let t = line.trim_start();
+                t.starts_with("[workspace]") || t.starts_with("[workspace.")
+            })
+        {
+            return Some(WorkspaceKind::Cargo);
+        }
     }
 
-    let package_json = root.join("package.json");
-    if package_json.is_file()
-        && let Ok(contents) = std::fs::read_to_string(package_json)
-        && contents.contains("\"workspaces\"")
-    {
-        return Some(WorkspaceKind::NpmYarn);
+    if entries.contains("package.json") {
+        let package_json = root.join("package.json");
+        if package_json.is_file()
+            && let Ok(contents) = std::fs::read_to_string(package_json)
+            && contents.contains("\"workspaces\"")
+        {
+            return Some(WorkspaceKind::NpmYarn);
+        }
     }
 
-    let pyproject = root.join("pyproject.toml");
-    if pyproject.is_file()
-        && let Ok(contents) = std::fs::read_to_string(pyproject)
-        && (contents.contains("[tool.uv.workspace]") || contents.contains("[tool.pdm.workspace]"))
-    {
-        return Some(WorkspaceKind::Uv);
+    if entries.contains("pyproject.toml") {
+        let pyproject = root.join("pyproject.toml");
+        if pyproject.is_file()
+            && let Ok(contents) = std::fs::read_to_string(pyproject)
+            && (contents.contains("[tool.uv.workspace]")
+                || contents.contains("[tool.pdm.workspace]"))
+        {
+            return Some(WorkspaceKind::Uv);
+        }
     }
 
     for gradle_file in ["settings.gradle", "settings.gradle.kts"] {
+        if !entries.contains(gradle_file) {
+            continue;
+        }
         let p = root.join(gradle_file);
         if p.is_file()
             && let Ok(contents) = std::fs::read_to_string(p)
@@ -761,11 +818,22 @@ pub fn detect_workspace_kind(root: &Path) -> Option<WorkspaceKind> {
         }
     }
 
-    if root.join(".git").exists() && discover_subprojects(root, 2).len() >= 2 {
-        return Some(WorkspaceKind::GitMonorepo);
+    if crate::vcs::has_any_vcs_marker(entries) && discover_subprojects(root, 2).len() >= 2 {
+        if crate::vcs::detect_from_entries(entries) == Some(crate::vcs::Vcs::Git) {
+            return Some(WorkspaceKind::GitMonorepo);
+        }
+        return Some(WorkspaceKind::VcsMonorepo);
     }
 
     None
+}
+
+/// Detects whether `root` is a workspace or monorepo and identifies its kind from manifests.
+pub fn detect_workspace_kind(root: &Path) -> Option<WorkspaceKind> {
+    let Ok(entries) = RootEntries::scan(root) else {
+        return None;
+    };
+    detect_workspace_kind_from_entries(root, &entries)
 }
 
 pub fn detect_monorepo(root: &Path) -> bool {
@@ -816,28 +884,57 @@ pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<Path
     Ok(files)
 }
 
-pub fn get_project_info(start: &Path) -> Result<ProjectInfo, PadoError> {
+/// Performs full, recursive inspection of a project starting at `start`.
+///
+/// This walks the repository tree to count files and (for workspaces) discover subprojects.
+/// Callers that only need the project root or types should use [`find_project_root`] and
+/// [`detect_project_types`] instead.
+pub fn inspect_project(start: &Path) -> Result<ProjectInfo, PadoError> {
     let root = find_project_root(start)?;
-    let project_types = detect_project_types(&root);
-    let workspace_kind = detect_workspace_kind(&root);
+    inspect_project_root(&root)
+}
+
+/// Performs full, recursive inspection of an already-resolved project `root`.
+pub fn inspect_project_root(root: &Path) -> Result<ProjectInfo, PadoError> {
+    let entries = RootEntries::scan(root).map_err(PadoError::Io)?;
+    inspect_project_root_with_entries(root, &entries)
+}
+
+/// Performs full, recursive inspection of `root` using an already-scanned [`RootEntries`].
+pub fn inspect_project_root_with_entries(
+    root: &Path,
+    entries: &RootEntries,
+) -> Result<ProjectInfo, PadoError> {
+    let project_types = detect_project_types_from_entries(root, entries);
+    let vcs = crate::vcs::detect_from_entries(entries);
+    let workspace_kind = detect_workspace_kind_from_entries(root, entries);
     let monorepo = workspace_kind.is_some();
     let subprojects = if monorepo {
-        discover_subprojects(&root, 3)
+        discover_subprojects(root, 3)
     } else {
         Vec::new()
     };
 
-    let files = list_project_files(&root, None)?;
+    let files = list_project_files(root, None)?;
     let file_count = files.len();
 
     Ok(ProjectInfo {
-        root,
+        root: root.to_path_buf(),
         project_types,
+        vcs,
         file_count,
         monorepo,
         workspace_kind,
         subprojects,
     })
+}
+
+/// Backward-compatible alias for [`inspect_project`].
+///
+/// Prefer [`find_project_root`] + [`detect_project_types`] when file counts and subproject
+/// discovery are not needed.
+pub fn get_project_info(start: &Path) -> Result<ProjectInfo, PadoError> {
+    inspect_project(start)
 }
 
 pub fn discover_subprojects(root: &Path, max_depth: usize) -> Vec<PathBuf> {
@@ -870,8 +967,6 @@ fn scan_projects<F>(
 where
     F: FnMut(&Path) -> bool,
 {
-    use std::collections::HashSet;
-
     let mut found = Vec::new();
     let mut visited = HashSet::new();
 
@@ -882,20 +977,11 @@ where
         .max_depth(Some(max_depth))
         .filter_entry(|entry| {
             entry.depth() == 0
-                || !matches!(
-                    entry.file_name().to_str(),
-                    Some(
-                        "target"
-                            | "node_modules"
-                            | "vendor"
-                            | "third_party"
-                            | "dist"
-                            | "build"
-                            | ".venv"
-                            | "venv"
-                            | "__pycache__"
-                    )
-                )
+                || entry
+                    .file_name()
+                    .to_str()
+                    .map(|name| !DISCOVERY_IGNORED_DIRS.contains(&name))
+                    .unwrap_or(true)
         })
         .build();
 

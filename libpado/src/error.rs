@@ -22,6 +22,9 @@ pub enum PadoError {
     #[error("git operation failed: {0}")]
     GitError(String),
 
+    #[error("VCS operation failed: {0}")]
+    Vcs(String),
+
     #[error("unsupported operation: {0}")]
     UnsupportedOperation(String),
 

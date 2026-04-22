@@ -35,16 +35,24 @@
 //! ```
 
 pub mod build;
+pub mod config;
 pub mod error;
+pub mod exclude;
 pub mod project;
+pub mod vcs;
 
 pub use build::BuildSystem;
+pub use config::ProjectConfig;
 pub use error::PadoError;
+pub use exclude::{COMMON_IGNORED_DIRS, ExcludeMatcher, expand_tilde, is_excluded};
 pub use project::{
-    PROJECT_EXTENSIONS, PROJECT_FILES, PROJECT_SUBPATHS, ProjectInfo, ProjectType, WorkspaceKind,
-    contains_project_file, contains_project_file_with_markers, detect_monorepo,
-    detect_project_type, detect_project_types, detect_workspace_kind, discover_projects,
-    discover_projects_with_markers, find_project_root, find_project_root_with_markers,
-    find_workspace_root, find_workspace_root_with_markers, get_project_info, is_project_root,
-    is_project_root_with_markers, list_project_files,
+    DISCOVERY_IGNORED_DIRS, PROJECT_EXTENSIONS, PROJECT_FILES, PROJECT_SUBPATHS, ProjectInfo,
+    ProjectType, RootEntries, WorkspaceKind, contains_project_file,
+    contains_project_file_with_markers, detect_monorepo, detect_project_type, detect_project_types,
+    detect_project_types_from_entries, detect_workspace_kind, detect_workspace_kind_from_entries,
+    discover_projects, discover_projects_with_markers, find_project_root,
+    find_project_root_with_markers, find_workspace_root, find_workspace_root_with_markers,
+    get_project_info, inspect_project, inspect_project_root, inspect_project_root_with_entries,
+    is_project_root, is_project_root_with_markers, list_project_files,
 };
+pub use vcs::{Contributor, DirtyStatus, HistoryStats, Revision, StatusOptions, Vcs, VcsMetadata};
