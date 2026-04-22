@@ -102,49 +102,42 @@ fn match_ordered_substrings(haystack: &str, keywords: &[&str], case_sensitive: b
     true
 }
 
+#[inline]
+fn iter_is_subsequence<T, I1, I2, F>(haystack: I1, mut needle: I2, mut eq: F) -> bool
+where
+    I1: IntoIterator<Item = T>,
+    I2: Iterator<Item = T>,
+    F: FnMut(&T, &T) -> bool,
+{
+    let Some(mut current) = needle.next() else {
+        return true;
+    };
+    for item in haystack {
+        if eq(&item, &current) {
+            match needle.next() {
+                Some(next) => current = next,
+                None => return true,
+            }
+        }
+    }
+    false
+}
+
 fn is_subsequence(haystack: &str, needle: &str, case_sensitive: bool) -> bool {
     if case_sensitive {
-        let mut needle_chars = needle.chars();
-        let Some(mut current) = needle_chars.next() else {
-            return true;
-        };
-        for ch in haystack.chars() {
-            if ch == current {
-                match needle_chars.next() {
-                    Some(next) => current = next,
-                    None => return true,
-                }
-            }
-        }
-        false
+        iter_is_subsequence(haystack.chars(), needle.chars(), |a, b| a == b)
     } else if haystack.is_ascii() && needle.is_ascii() {
-        let mut n_bytes = needle.as_bytes().iter();
-        let Some(mut current) = n_bytes.next() else {
-            return true;
-        };
-        for b in haystack.as_bytes() {
-            if b.eq_ignore_ascii_case(current) {
-                match n_bytes.next() {
-                    Some(next) => current = next,
-                    None => return true,
-                }
-            }
-        }
-        false
+        iter_is_subsequence(
+            haystack.as_bytes().iter().copied(),
+            needle.as_bytes().iter().copied(),
+            |a, b| a.eq_ignore_ascii_case(b),
+        )
     } else {
-        let mut needle_chars = needle.chars().flat_map(char::to_lowercase);
-        let Some(mut current) = needle_chars.next() else {
-            return true;
-        };
-        for ch in haystack.chars().flat_map(char::to_lowercase) {
-            if ch == current {
-                match needle_chars.next() {
-                    Some(next) => current = next,
-                    None => return true,
-                }
-            }
-        }
-        false
+        iter_is_subsequence(
+            haystack.chars().flat_map(char::to_lowercase),
+            needle.chars().flat_map(char::to_lowercase),
+            |a, b| a == b,
+        )
     }
 }
 

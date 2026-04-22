@@ -11,7 +11,7 @@ keywords = ["cli", "shell", "tool", "utility", "projectile"]
 categories = ["command-line-utilities"]
 
 [[bin]]
-name = "pd"
+name = "pado"
 path = "src/main.rs"
 
 [dependencies]
@@ -19,7 +19,6 @@ libpado = { version = "0.1.0", path = "../libpado" }
 anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
-globset.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
@@ -29,7 +28,6 @@ chrono.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 criterion.workspace = true
 proptest.workspace = true
 

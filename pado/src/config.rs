@@ -1,11 +1,11 @@
-use globset::{Glob, GlobSetBuilder};
 use libpado::PROJECT_FILES;
 use libpado::PadoError;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+pub use libpado::{ExcludeMatcher, ProjectConfig, expand_tilde, is_excluded};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GlobalConfig {
@@ -203,67 +203,11 @@ impl GlobalConfig {
         }
         patterns
     }
-}
 
-fn expand_tilde(pattern: &str) -> String {
-    if pattern == "~" {
-        if let Some(home) = dirs::home_dir() {
-            return home.to_string_lossy().to_string();
-        }
-    } else if let Some(rest) = pattern.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
-    {
-        return home.join(rest).to_string_lossy().to_string();
+    /// Builds a precompiled [`ExcludeMatcher`] from `effective_exclude_dirs()`.
+    pub fn exclude_matcher(&self) -> ExcludeMatcher {
+        ExcludeMatcher::new(&self.effective_exclude_dirs())
     }
-    pattern.to_string()
-}
-
-/// Checks whether `path` matches any exclusion directory or glob pattern.
-pub fn is_excluded(path: &Path, patterns: &[String]) -> bool {
-    if patterns.is_empty() {
-        return false;
-    }
-
-    let mut builder = GlobSetBuilder::new();
-    let mut prefix_paths: Vec<PathBuf> = Vec::new();
-
-    for raw in patterns {
-        let trimmed = raw.trim().trim_end_matches('/');
-        if trimmed.is_empty() {
-            continue;
-        }
-        let expanded = expand_tilde(trimmed);
-        if let Ok(glob) = Glob::new(&expanded) {
-            builder.add(glob);
-        }
-        if !expanded.contains(['*', '?', '[', '{']) {
-            let p = PathBuf::from(&expanded);
-            if let Ok(canon) = p.canonicalize() {
-                prefix_paths.push(canon);
-            }
-            prefix_paths.push(p);
-        }
-    }
-
-    let glob_set = builder.build().ok();
-    let canonical = path.canonicalize().ok();
-    let candidates: Vec<&Path> = match canonical.as_deref() {
-        Some(c) if c != path => vec![path, c],
-        _ => vec![path],
-    };
-
-    for candidate in candidates {
-        if prefix_paths.iter().any(|p| candidate.starts_with(p)) {
-            return true;
-        }
-        if let Some(ref set) = glob_set
-            && set.is_match(candidate)
-        {
-            return true;
-        }
-    }
-
-    false
 }
 
 pub fn get_global_config_path() -> Result<PathBuf, PadoError> {
@@ -277,35 +221,4 @@ pub fn get_global_config_path() -> Result<PathBuf, PadoError> {
 
     let pado_config_dir = config_dir.join("pado");
     Ok(pado_config_dir.join("config.toml"))
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProjectConfig {
-    #[serde(default)]
-    pub language: Option<String>,
-
-    #[serde(default)]
-    pub workspace: Option<bool>,
-
-    #[serde(default)]
-    pub commands: HashMap<String, String>,
-}
-
-impl ProjectConfig {
-    pub fn load(root: &Path) -> Result<Option<ProjectConfig>, PadoError> {
-        let config_path = root.join(".pado.toml");
-        if !config_path.exists() {
-            return Ok(None);
-        }
-
-        let contents = fs::read_to_string(&config_path)?;
-        let config: ProjectConfig = toml::from_str(&contents)
-            .map_err(|e| PadoError::ConfigParse(format!(".pado.toml: {}", e)))?;
-
-        Ok(Some(config))
-    }
-
-    pub fn get_command(&self, name: &str) -> Option<&str> {
-        self.commands.get(name).map(|s| s.as_str())
-    }
 }

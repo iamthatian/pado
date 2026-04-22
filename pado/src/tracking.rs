@@ -64,58 +64,23 @@ pub fn normalize_key(path: &Path) -> String {
         .to_string()
 }
 
+enum UpsertMode {
+    PreserveExisting,
+    Bump { delta: f64, max_age: f64 },
+}
+
 impl ProjectList {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn add_project(&mut self, path: PathBuf) -> Result<(), PadoError> {
+    fn upsert_project(&mut self, path: PathBuf, mode: UpsertMode) -> Result<(), PadoError> {
         let path = path.canonicalize().map_err(PadoError::Io)?;
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
-
-        let project_type = detect_project_type(&path).as_str().to_string();
-        let key = path.to_string_lossy().to_string();
-
-        let (access_count, starred, rank, tags) = if let Some(existing) = self.projects.get(&key) {
-            (
-                existing.access_count,
-                existing.starred,
-                existing.effective_rank(),
-                existing.tags.clone(),
-            )
-        } else {
-            (1, false, 1.0, Vec::new())
-        };
-
-        self.projects.insert(
-            key,
-            TrackedProject {
-                path,
-                name,
-                project_type,
-                last_accessed: Utc::now(),
-                access_count,
-                starred,
-                rank,
-                tags,
-            },
-        );
-
+        self.upsert_project_canonical(path, mode);
         Ok(())
     }
 
-    /// Adds a project or bumps its rank/access count, then ages the database if over `max_age`.
-    pub fn add_or_bump(
-        &mut self,
-        path: PathBuf,
-        delta: f64,
-        max_age: f64,
-    ) -> Result<(), PadoError> {
-        let path = path.canonicalize().map_err(PadoError::Io)?;
+    fn upsert_project_canonical(&mut self, path: PathBuf, mode: UpsertMode) {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -125,30 +90,79 @@ impl ProjectList {
         let key = path.to_string_lossy().to_string();
         let now = Utc::now();
 
-        if let Some(existing) = self.projects.get_mut(&key) {
-            existing.name = name;
-            existing.project_type = project_type;
-            existing.last_accessed = now;
-            existing.access_count += 1;
-            existing.rank = (existing.effective_rank() + delta).max(0.0);
-        } else {
-            self.projects.insert(
-                key,
-                TrackedProject {
-                    path,
-                    name,
-                    project_type,
-                    last_accessed: now,
-                    access_count: 1,
-                    starred: false,
-                    rank: delta.max(1.0),
-                    tags: Vec::new(),
-                },
-            );
+        match mode {
+            UpsertMode::PreserveExisting => {
+                if let Some(existing) = self.projects.get_mut(&key) {
+                    existing.path = path;
+                    existing.name = name;
+                    existing.project_type = project_type;
+                    existing.last_accessed = now;
+                    existing.rank = existing.effective_rank();
+                } else {
+                    self.projects.insert(
+                        key,
+                        TrackedProject {
+                            path,
+                            name,
+                            project_type,
+                            last_accessed: now,
+                            access_count: 1,
+                            starred: false,
+                            rank: 1.0,
+                            tags: Vec::new(),
+                        },
+                    );
+                }
+            }
+            UpsertMode::Bump { delta, max_age } => {
+                if let Some(existing) = self.projects.get_mut(&key) {
+                    existing.name = name;
+                    existing.project_type = project_type;
+                    existing.last_accessed = now;
+                    existing.access_count += 1;
+                    existing.rank = (existing.effective_rank() + delta).max(0.0);
+                } else {
+                    self.projects.insert(
+                        key,
+                        TrackedProject {
+                            path,
+                            name,
+                            project_type,
+                            last_accessed: now,
+                            access_count: 1,
+                            starred: false,
+                            rank: delta.max(1.0),
+                            tags: Vec::new(),
+                        },
+                    );
+                }
+                self.age(max_age);
+            }
         }
+    }
 
-        self.age(max_age);
-        Ok(())
+    pub fn add_project(&mut self, path: PathBuf) -> Result<(), PadoError> {
+        self.upsert_project(path, UpsertMode::PreserveExisting)
+    }
+
+    /// Adds an already-canonicalized project path without re-canonicalizing.
+    pub fn add_project_canonical(&mut self, canonical_path: PathBuf) {
+        self.upsert_project_canonical(canonical_path, UpsertMode::PreserveExisting);
+    }
+
+    /// Adds a project or bumps its rank/access count, then ages the database if over `max_age`.
+    pub fn add_or_bump(
+        &mut self,
+        path: PathBuf,
+        delta: f64,
+        max_age: f64,
+    ) -> Result<(), PadoError> {
+        self.upsert_project(path, UpsertMode::Bump { delta, max_age })
+    }
+
+    /// Adds or bumps an already-canonicalized project path without re-canonicalizing.
+    pub fn add_or_bump_canonical(&mut self, canonical_path: PathBuf, delta: f64, max_age: f64) {
+        self.upsert_project_canonical(canonical_path, UpsertMode::Bump { delta, max_age });
     }
 
     /// Ages all project ranks when total rank exceeds `max_age` and prunes low-rank unstarred entries.
@@ -204,7 +218,12 @@ impl ProjectList {
 
     pub fn set_star(&mut self, path: &Path, starred: bool) -> bool {
         let key = normalize_key(path);
-        if let Some(project) = self.projects.get_mut(&key) {
+        self.set_star_key(&key, starred)
+    }
+
+    /// Updates the starred flag using a pre-normalized project key.
+    pub fn set_star_key(&mut self, key: &str, starred: bool) -> bool {
+        if let Some(project) = self.projects.get_mut(key) {
             project.starred = starred;
             true
         } else {
@@ -257,7 +276,7 @@ impl ProjectList {
     }
 }
 
-pub fn get_project_list_path() -> Result<PathBuf, PadoError> {
+fn resolve_project_list_path() -> Result<(PathBuf, PathBuf), PadoError> {
     let pado_dir =
         if let Some(override_dir) = env::var_os("PADO_DATA_DIR").filter(|s| !s.is_empty()) {
             PathBuf::from(override_dir)
@@ -268,21 +287,36 @@ pub fn get_project_list_path() -> Result<PathBuf, PadoError> {
             data_dir.join("pado")
         };
 
-    fs::create_dir_all(&pado_dir)?;
-
-    Ok(pado_dir.join("projects.json"))
+    let path = pado_dir.join("projects.json");
+    Ok((pado_dir, path))
 }
 
-pub fn load_project_list() -> Result<ProjectList, PadoError> {
-    let path = get_project_list_path()?;
+pub fn get_project_list_path() -> Result<PathBuf, PadoError> {
+    let (pado_dir, path) = resolve_project_list_path()?;
+    fs::create_dir_all(&pado_dir)?;
+    Ok(path)
+}
 
+fn load_project_list_from_path(path: &Path) -> Result<ProjectList, PadoError> {
     if !path.exists() {
         return Ok(ProjectList::new());
     }
 
-    let contents = fs::read_to_string(&path)?;
+    let contents = fs::read_to_string(path)?;
     serde_json::from_str(&contents)
         .map_err(|e| PadoError::SerializationError(format!("projects.json: {}", e)))
+}
+
+pub fn load_project_list() -> Result<ProjectList, PadoError> {
+    let path = get_project_list_path()?;
+    load_project_list_from_path(&path)
+}
+
+/// Loads the project list without creating the data directory if it does not exist.
+/// Intended for read-only callers such as shell completion.
+pub fn load_project_list_readonly() -> Result<ProjectList, PadoError> {
+    let (_, path) = resolve_project_list_path()?;
+    load_project_list_from_path(&path)
 }
 
 pub fn save_project_list(list: &ProjectList) -> Result<(), PadoError> {
