@@ -191,9 +191,9 @@ fn test_cli_paths_with_spaces_quotes_and_unicode_roundtrip() {
     )
     .unwrap();
 
-    let pd = env!("CARGO_BIN_EXE_pd");
+    let pado = env!("CARGO_BIN_EXE_pado");
 
-    let add = Command::new(pd)
+    let add = Command::new(pado)
         .env("PADO_DATA_DIR", &data)
         .env("PADO_CONFIG_DIR", &cfg)
         .arg("add")
@@ -202,7 +202,7 @@ fn test_cli_paths_with_spaces_quotes_and_unicode_roundtrip() {
         .unwrap();
     assert!(add.status.success());
 
-    let query = Command::new(pd)
+    let query = Command::new(pado)
         .env("PADO_DATA_DIR", &data)
         .env("PADO_CONFIG_DIR", &cfg)
         .args(["query", "파도"])
@@ -214,7 +214,7 @@ fn test_cli_paths_with_spaces_quotes_and_unicode_roundtrip() {
         tricky.canonicalize().unwrap().to_string_lossy()
     );
 
-    let build = Command::new(pd)
+    let build = Command::new(pado)
         .env("PADO_DATA_DIR", &data)
         .env("PADO_CONFIG_DIR", &cfg)
         .current_dir(&tricky)
