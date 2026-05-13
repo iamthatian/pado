@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use std::env;
-use std::process::{Command, exit};
+use std::process::Command;
+
+use super::common::check_status;
 
 pub fn run_config(path: bool, edit: bool, show: bool) -> Result<()> {
     let config_path = pado::get_global_config_path().context("failed to get config path")?;
@@ -26,20 +28,18 @@ pub fn run_config(path: bool, edit: bool, show: bool) -> Result<()> {
                 editor
             ))?;
 
-        exit(status.code().unwrap_or(1));
+        return check_status(status);
     } else if show {
         let config = pado::GlobalConfig::load().unwrap_or_default();
         let config_toml = toml::to_string_pretty(&config).context("failed to serialize config")?;
         println!("{}", config_toml);
+    } else if config_path.exists() {
+        println!("Config: {}", config_path.display());
+        println!("\nUse 'pado config --show' to view");
+        println!("Use 'pado config --edit' to edit");
     } else {
-        if config_path.exists() {
-            println!("Config: {}", config_path.display());
-            println!("\nUse 'pd config --show' to view");
-            println!("Use 'pd config --edit' to edit");
-        } else {
-            println!("No config file found at: {}", config_path.display());
-            println!("\nUse 'pd config --edit' to create one");
-        }
+        println!("No config file found at: {}", config_path.display());
+        println!("\nUse 'pado config --edit' to create one");
     }
     Ok(())
 }

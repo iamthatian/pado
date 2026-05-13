@@ -84,7 +84,7 @@ fn render_hook(shell: &str, mode: &str) -> String {
         (_, "none") => String::new(),
         ("zsh", "pwd") => "\
 __pado_hook() {
-    command pd add --quiet -- \"$PWD\" >/dev/null 2>&1
+    command pado add --quiet -- \"$PWD\" >/dev/null 2>&1
 }
 typeset -ag chpwd_functions
 if (( ! ${chpwd_functions[(Ie)__pado_hook]} )); then
@@ -96,7 +96,7 @@ __pado_oldpwd=\"\"
 __pado_hook() {
     if [[ \"$PWD\" != \"$__pado_oldpwd\" ]]; then
         __pado_oldpwd=\"$PWD\"
-        command pd add --quiet -- \"$PWD\" >/dev/null 2>&1
+        command pado add --quiet -- \"$PWD\" >/dev/null 2>&1
     fi
 }
 typeset -ag precmd_functions
@@ -110,7 +110,7 @@ __pado_hook() {
     local retval=$?
     if [[ \"$PWD\" != \"$__pado_oldpwd\" ]]; then
         __pado_oldpwd=\"$PWD\"
-        command pd add --quiet -- \"$PWD\" >/dev/null 2>&1
+        command pado add --quiet -- \"$PWD\" >/dev/null 2>&1
     fi
     return $retval
 }
@@ -121,7 +121,7 @@ esac"
         .to_string(),
         ("fish", "pwd") => "\
 function __pado_hook --on-variable PWD
-    command pd add --quiet -- \"$PWD\" >/dev/null 2>&1
+    command pado add --quiet -- \"$PWD\" >/dev/null 2>&1
 end"
         .to_string(),
         ("fish", "prompt") => "\
@@ -129,7 +129,7 @@ set -g __pado_oldpwd \"\"
 function __pado_hook --on-event fish_prompt
     if test \"$PWD\" != \"$__pado_oldpwd\"
         set -g __pado_oldpwd \"$PWD\"
-        command pd add --quiet -- \"$PWD\" >/dev/null 2>&1
+        command pado add --quiet -- \"$PWD\" >/dev/null 2>&1
     end
 end"
         .to_string(),
@@ -138,7 +138,7 @@ export-env {
     $env.config = ($env.config? | default {} | upsert hooks {
         env_change: {
             PWD: ($env.config?.hooks?.env_change?.PWD? | default [] | append {|_, after|
-                ^pd add --quiet -- $after out+err>| ignore
+                ^pado add --quiet -- $after out+err>| ignore
             })
         }
     })
@@ -150,7 +150,7 @@ $global:__pado_orig_prompt = $function:prompt
 function global:prompt {
     if ($PWD.Path -ne $global:__pado_oldpwd) {
         $global:__pado_oldpwd = $PWD.Path
-        & pd add --quiet -- $PWD.Path 2>$null | Out-Null
+        & pado add --quiet -- $PWD.Path 2>$null | Out-Null
     }
     if ($global:__pado_orig_prompt) {
         & $global:__pado_orig_prompt
@@ -165,9 +165,8 @@ function global:prompt {
 
 pub fn run_prompt() -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let cwd = env::current_dir().context("failed to get current directory")?;
 
-    if let Ok(root) = libpado::find_project_root_with_markers(&cwd, &config.markers.additional) {
+    if let Some(root) = super::common::try_current_root(&config) {
         let name = root
             .file_name()
             .and_then(|n| n.to_str())
@@ -187,6 +186,6 @@ pub fn run_prompt() -> Result<()> {
 
 pub fn run_completions(shell: clap_complete::Shell) -> Result<()> {
     let mut cmd = Cli::command();
-    clap_complete::generate(shell, &mut cmd, "pd", &mut io::stdout());
+    clap_complete::generate(shell, &mut cmd, "pado", &mut io::stdout());
     Ok(())
 }

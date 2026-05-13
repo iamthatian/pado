@@ -1,5 +1,6 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use clap_complete::engine::ArgValueCompleter;
 use std::path::PathBuf;
 
 pub trait Run {
@@ -7,10 +8,10 @@ pub trait Run {
 }
 
 #[derive(Parser)]
-#[command(name = "pd")]
+#[command(name = "pado")]
 #[command(version)]
 #[command(about = "A tidal flow through your projects — project-aware navigation and tooling")]
-#[command(after_help = "Use 'pd <command> --help' for more information on a specific command.")]
+#[command(after_help = "Use 'pado <command> --help' for more information on a specific command.")]
 #[command(help_template = "\
 {about-with-newline}
 {usage-heading} {usage}
@@ -65,9 +66,11 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 pub enum Commands {
     #[command(display_order = 1)]
     Query {
+        #[arg(add = ArgValueCompleter::new(completions::complete_query_projects))]
         keywords: Vec<String>,
         #[arg(long, short)]
         list: bool,
@@ -141,7 +144,10 @@ pub enum Commands {
     },
 
     #[command(display_order = 23)]
-    Exec { command: String },
+    Exec {
+        #[arg(add = ArgValueCompleter::new(completions::complete_exec_commands))]
+        command: String,
+    },
 
     #[command(display_order = 24)]
     ExecAll {
@@ -190,6 +196,7 @@ pub enum Commands {
 
     #[command(display_order = 34)]
     Star {
+        #[arg(add = ArgValueCompleter::new(completions::complete_star_projects))]
         path: Option<PathBuf>,
         #[arg(long)]
         unstar: bool,
@@ -206,6 +213,7 @@ pub enum Commands {
 
     #[command(display_order = 36)]
     Remove {
+        #[arg(add = ArgValueCompleter::new(completions::complete_tracked_project_paths))]
         path: Option<PathBuf>,
         #[arg(long)]
         all: bool,
@@ -252,6 +260,8 @@ pub enum Commands {
 
 mod add;
 mod build_cmd;
+mod common;
+mod completions;
 mod config_cmd;
 mod doctor;
 mod files;
@@ -262,31 +272,26 @@ mod list;
 mod query;
 mod remove;
 
+pub use common::SilentExit;
+
 impl Run for Cli {
     fn run(self) -> Result<()> {
         match self.command {
             Some(cmd) => cmd.run(),
             None => {
-                use anyhow::Context;
-                use std::env;
-
                 let config = pado::GlobalConfig::load().unwrap_or_default();
-                let cwd = env::current_dir().context("failed to get current directory")?;
+                let root = common::resolve_current_root(&config, self.workspace)?;
 
-                let root = if self.workspace {
-                    libpado::find_workspace_root_with_markers(&cwd, &config.markers.additional)
-                        .context("no project or workspace root found")?
-                } else {
-                    libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
-                        .context("no project root found")?
-                };
-
-                if config.behavior.auto_add_on_cd
-                    && !pado::is_excluded(&root, &config.effective_exclude_dirs())
-                    && let Ok(mut list) = pado::load_project_list()
-                {
-                    let _ = list.add_or_bump(root.clone(), 1.0, config.effective_max_age());
-                    let _ = pado::save_project_list(&list);
+                if config.behavior.auto_add_on_cd {
+                    let excludes = config.exclude_matcher();
+                    if !excludes.matches_lexical(&root)
+                        && let Ok(canon) = root.canonicalize()
+                        && (canon == root || !excludes.matches_lexical(&canon))
+                        && let Ok(mut list) = pado::load_project_list()
+                    {
+                        list.add_or_bump_canonical(canon, 1.0, config.effective_max_age());
+                        let _ = pado::save_project_list(&list);
+                    }
                 }
 
                 println!("{}", root.display());

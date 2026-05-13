@@ -1,10 +1,9 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
 use pado::{GlobalConfig, QueryOptions, load_project_list, query_projects, save_project_list};
-use std::env;
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio, exit};
+
+use super::common::{FzfOptions, FzfOutcome, SilentExit, run_fzf_capture};
 
 pub struct QueryCliArgs {
     pub keywords: Vec<String>,
@@ -35,50 +34,36 @@ pub fn run_query(args: QueryCliArgs) -> Result<()> {
     }
 
     if args.interactive {
-        let mut cmd = Command::new("fzf");
-        if let Ok(extra) = env::var("PADO_FZF_OPTS") {
-            for arg in extra.split_whitespace() {
-                cmd.arg(arg);
-            }
-        } else {
-            cmd.arg("--height=40%").arg("--reverse");
-        }
-        cmd.arg("--delimiter=\t").arg("--with-nth=1,2,3");
-
         let joined_query = args.keywords.join(" ");
-        if !joined_query.is_empty() {
-            cmd.arg("--query").arg(&joined_query);
-        }
-
-        let mut fzf = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .context("failed to spawn fzf - is it installed?")?;
-
-        if let Some(stdin) = fzf.stdin.as_mut() {
-            for m in &matches {
+        let lines: Vec<String> = matches
+            .iter()
+            .map(|m| {
                 let star = if m.project.starred { "★ " } else { "  " };
-                writeln!(
-                    stdin,
+                format!(
                     "{}{}\t{}\t{}",
                     star,
                     m.project.name,
                     m.project.project_type,
                     m.project.path.display()
-                )?;
-            }
-        }
+                )
+            })
+            .collect();
 
-        let output = fzf.wait_with_output()?;
-        if !output.status.success() || output.stdout.is_empty() {
-            exit(output.status.code().unwrap_or(1));
-        }
+        let fzf_opts = FzfOptions {
+            use_env_opts: true,
+            delimiter: Some("\t"),
+            with_nth: Some("1,2,3"),
+            query: (!joined_query.is_empty()).then_some(joined_query.as_str()),
+            multi: false,
+        };
 
-        let selection = String::from_utf8_lossy(&output.stdout);
-        let selected_path = selection
-            .lines()
-            .next()
+        let selected = match run_fzf_capture(&fzf_opts, &lines)? {
+            FzfOutcome::Selected(s) => s,
+            FzfOutcome::Cancelled(code) => return Err(SilentExit(code).into()),
+        };
+
+        let selected_path = selected
+            .first()
             .and_then(|line| line.split('\t').nth(2))
             .map(|s| PathBuf::from(s.trim()))
             .context("failed to parse fzf selection")?;

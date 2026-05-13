@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio, exit};
+
+use super::common::{FzfOptions, FzfOutcome, SilentExit, run_fzf_capture};
 
 pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
     let mut list = pado::load_project_list().context("failed to load project list")?;
@@ -12,47 +13,37 @@ pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
             println!("Removed project: {}", p.display());
         } else {
             eprintln!("Project not found: {}", p.display());
-            exit(1);
+            return Err(SilentExit(1).into());
         }
     } else {
         let projects = list.get_projects();
 
         if projects.is_empty() {
             eprintln!("No projects tracked yet.");
-            exit(1);
+            return Err(SilentExit(1).into());
         }
 
-        let mut fzf_args = vec!["--height=40%", "--reverse"];
-        if all {
-            fzf_args.push("--multi");
-        }
-
-        let mut fzf = Command::new("fzf")
-            .args(&fzf_args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .context("failed to spawn fzf - is it installed?")?;
-
-        if let Some(stdin) = fzf.stdin.as_mut() {
-            for project in projects {
-                writeln!(
-                    stdin,
+        let lines: Vec<String> = projects
+            .into_iter()
+            .map(|project| {
+                format!(
                     "{}\t{}\t{}",
                     project.name,
                     project.project_type,
                     project.path.display()
-                )?;
-            }
-        }
+                )
+            })
+            .collect();
 
-        let output = fzf.wait_with_output()?;
+        let opts = FzfOptions {
+            multi: all,
+            ..Default::default()
+        };
 
-        if output.status.success() && !output.stdout.is_empty() {
-            let selections = String::from_utf8_lossy(&output.stdout);
+        if let FzfOutcome::Selected(selections) = run_fzf_capture(&opts, &lines)? {
             let mut removed = 0;
 
-            for line in selections.lines() {
+            for line in selections {
                 if let Some(path_str) = line.split('\t').nth(2) {
                     let path = PathBuf::from(path_str.trim());
                     if list.remove_project(&path) {
@@ -116,7 +107,7 @@ pub fn run_cleanup() -> Result<()> {
 
 pub fn run_discover(path: PathBuf, depth: usize) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let excludes = config.effective_exclude_dirs();
+    let excludes = config.exclude_matcher();
 
     println!(
         "Discovering projects in {} (depth: {})...",
@@ -132,12 +123,15 @@ pub fn run_discover(path: PathBuf, depth: usize) -> Result<()> {
 
     let mut added = 0;
     for project in projects {
-        if pado::is_excluded(&project, &excludes) {
+        if excludes.matches_lexical(&project) {
             continue;
         }
-        let key = pado::normalize_key(&project);
-        if !list.projects.contains_key(&key) {
-            list.add_project(project.clone())?;
+        let canon = project.canonicalize().map_err(libpado::PadoError::Io)?;
+        if canon != project && excludes.matches_lexical(&canon) {
+            continue;
+        }
+        if !list.projects.contains_key(canon.to_string_lossy().as_ref()) {
+            list.add_project_canonical(canon);
             println!("  Found: {}", project.display());
             added += 1;
         }

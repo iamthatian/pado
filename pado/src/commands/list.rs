@@ -1,15 +1,27 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
-use std::env;
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio, exit};
 
-fn get_current_project_root() -> Option<PathBuf> {
-    let config = pado::GlobalConfig::load().unwrap_or_default();
-    env::current_dir().ok().and_then(|cwd| {
-        libpado::find_project_root_with_markers(&cwd, &config.markers.additional).ok()
-    })
+use super::common::{FzfOptions, FzfOutcome, SilentExit, run_fzf_capture, try_current_root};
+
+fn new_table_for(is_tty: bool, width: Option<u16>) -> comfy_table::Table {
+    use comfy_table::{ContentArrangement, Table, presets};
+
+    let mut table = Table::new();
+    table.load_style(presets::UTF8_HORIZONTAL_ONLY);
+    if is_tty {
+        table.set_content_arrangement(ContentArrangement::Dynamic);
+        if let Some(w) = width {
+            table.set_width(w);
+        }
+    }
+    table
+}
+
+fn new_table() -> comfy_table::Table {
+    use std::io::IsTerminal;
+
+    new_table_for(std::io::stdout().is_terminal(), None)
 }
 
 pub fn run_list(
@@ -40,11 +52,13 @@ pub fn run_list(
 
     if projects.is_empty() {
         if starred {
-            eprintln!("No starred projects. Use 'pd star' to star a project.");
+            eprintln!("No starred projects. Use 'pado star' to star a project.");
         } else if let Some(ref ptype) = project_type {
             eprintln!("No tracked projects matching type '{}'.", ptype);
         } else {
-            eprintln!("No projects tracked yet. Use 'pd add' or navigate to a project with 'pd'.");
+            eprintln!(
+                "No projects tracked yet. Use 'pado add' or navigate to a project with 'pado'."
+            );
         }
         return Ok(());
     }
@@ -70,18 +84,16 @@ pub fn run_list(
             }
         }
     } else if verbose {
-        use comfy_table::Table;
+        let current_root = try_current_root(&config);
 
-        let current_root = get_current_project_root();
-
-        let mut table = Table::new();
+        let mut headers = vec!["", "Name", "Type", "Path", "Accessed", "Count"];
         if score {
-            table.set_header(vec![
-                "", "Name", "Type", "Path", "Accessed", "Count", "Score", "★",
-            ]);
-        } else {
-            table.set_header(vec!["", "Name", "Type", "Path", "Accessed", "Count", "★"]);
+            headers.push("Score");
         }
+        headers.push("★");
+
+        let mut table = new_table();
+        table.set_header(headers);
 
         for project in projects {
             let last_accessed = project.last_accessed.format("%Y-%m-%d %H:%M").to_string();
@@ -91,33 +103,24 @@ pub fn run_list(
             } else {
                 ""
             };
+            let mut row = vec![
+                current_marker.to_string(),
+                project.name.clone(),
+                project.project_type.clone(),
+                project.path.display().to_string(),
+                last_accessed,
+                project.access_count.to_string(),
+            ];
             if score {
-                table.add_row(vec![
-                    current_marker.to_string(),
-                    project.name.clone(),
-                    project.project_type.clone(),
-                    project.path.display().to_string(),
-                    last_accessed,
-                    project.access_count.to_string(),
-                    format!("{:.1}", project.frecency_score(now)),
-                    star.to_string(),
-                ]);
-            } else {
-                table.add_row(vec![
-                    current_marker.to_string(),
-                    project.name.clone(),
-                    project.project_type.clone(),
-                    project.path.display().to_string(),
-                    last_accessed,
-                    project.access_count.to_string(),
-                    star.to_string(),
-                ]);
+                row.push(format!("{:.1}", project.frecency_score(now)));
             }
+            row.push(star.to_string());
+            table.add_row(row);
         }
 
         println!("{}", table);
     } else {
-        let current_root = get_current_project_root();
+        let current_root = try_current_root(&config);
 
         for project in projects {
             let current_marker = if current_root.as_ref() == Some(&project.path) {
@@ -163,9 +166,7 @@ pub fn run_recent(limit: Option<usize>) -> Result<()> {
         return Ok(());
     }
 
-    use comfy_table::Table;
-
-    let mut table = Table::new();
+    let mut table = new_table();
     table.set_header(vec!["Name", "Type", "Path", "Last Accessed"]);
 
     for project in projects {
@@ -252,65 +253,92 @@ pub fn run_switch(recent: bool, starred: bool, print_only: bool) -> Result<()> {
 
     if projects.is_empty() {
         if starred {
-            eprintln!("No starred projects. Use 'pd star' to star a project.");
+            eprintln!("No starred projects. Use 'pado star' to star a project.");
         } else if recent {
             eprintln!("No recent projects.");
         } else {
-            eprintln!("No projects tracked yet. Use 'pd add' or navigate to a project with 'pd'.");
+            eprintln!(
+                "No projects tracked yet. Use 'pado add' or navigate to a project with 'pado'."
+            );
         }
-        exit(1);
+        return Err(SilentExit(1).into());
     }
 
-    let current_root = get_current_project_root();
-
-    let mut fzf = Command::new("fzf")
-        .arg("--height=40%")
-        .arg("--reverse")
-        .arg("--delimiter=\t")
-        .arg("--with-nth=1,2,3")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .context("failed to spawn fzf - is it installed?")?;
-
-    if let Some(stdin) = fzf.stdin.as_mut() {
-        for project in projects {
+    let current_root = try_current_root(&config);
+    let lines: Vec<String> = projects
+        .into_iter()
+        .map(|project| {
             let star = if project.starred { "★ " } else { "  " };
             let current_marker = if current_root.as_ref() == Some(&project.path) {
                 "• "
             } else {
                 "  "
             };
-            writeln!(
-                stdin,
+            format!(
                 "{}{}{}\t{}\t{}",
                 current_marker,
                 star,
                 project.name,
                 project.project_type,
                 project.path.display()
-            )?;
-        }
-    }
+            )
+        })
+        .collect();
 
-    let output = fzf.wait_with_output()?;
+    let opts = FzfOptions {
+        delimiter: Some("\t"),
+        with_nth: Some("1,2,3"),
+        ..Default::default()
+    };
 
-    if output.status.success() && !output.stdout.is_empty() {
-        let selection = String::from_utf8_lossy(&output.stdout);
-        if let Some(path) = selection.split('\t').nth(2) {
-            let path = path.trim();
-            let selected_path = PathBuf::from(path);
-            let _ = list.add_or_bump(selected_path, 1.0, config.effective_max_age());
-            let _ = pado::save_project_list(&list);
+    match run_fzf_capture(&opts, &lines)? {
+        FzfOutcome::Selected(selected) => {
+            if let Some(path) = selected.first().and_then(|s| s.split('\t').nth(2)) {
+                let path = path.trim();
+                let selected_path = PathBuf::from(path);
+                let _ = list.add_or_bump(selected_path, 1.0, config.effective_max_age());
+                let _ = pado::save_project_list(&list);
 
-            if print_only {
-                println!("{}", path);
-            } else {
-                println!("cd '{}'", path.replace('\'', "'\\''"));
+                if print_only {
+                    println!("{}", path);
+                } else {
+                    println!("cd '{}'", path.replace('\'', "'\\''"));
+                }
             }
+            Ok(())
         }
-    } else {
-        exit(output.status.code().unwrap_or(1));
+        FzfOutcome::Cancelled(code) => Err(SilentExit(code).into()),
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_table_narrow_tty_wraps_while_redirected_preserves_full_path() {
+        let long_path = format!("/workspace/{}/service-api", "segment-".repeat(12));
+
+        let mut narrow_tty = new_table_for(true, Some(40));
+        narrow_tty.set_header(vec!["Name", "Path"]);
+        narrow_tty.add_row(vec!["service-api", long_path.as_str()]);
+        let tty_rendered = narrow_tty.to_string();
+        assert!(
+            tty_rendered.lines().all(|l| l.chars().count() <= 40),
+            "expected narrow TTY table lines <= 40 cols, got:\n{tty_rendered}"
+        );
+        assert!(
+            !tty_rendered.contains(&long_path),
+            "expected long path to wrap at 40 cols on TTY:\n{tty_rendered}"
+        );
+
+        let mut redirected = new_table_for(false, Some(40));
+        redirected.set_header(vec!["Name", "Path"]);
+        redirected.add_row(vec!["service-api", long_path.as_str()]);
+        let pipe_rendered = redirected.to_string();
+        assert!(
+            pipe_rendered.contains(&long_path),
+            "expected redirected output to keep full path intact, got:\n{pipe_rendered}"
+        );
+    }
 }

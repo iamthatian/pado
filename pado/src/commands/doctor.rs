@@ -67,7 +67,7 @@ pub fn run_doctor() -> Result<()> {
                 let stale = list.projects.values().filter(|p| !p.path.exists()).count();
                 if stale > 0 {
                     println!(
-                        "[WARN] Data store {}: {} project(s), {} stale (run `pd cleanup`)",
+                        "[WARN] Data store {}: {} project(s), {} stale (run `pado cleanup`)",
                         data_path.display(),
                         total,
                         stale
@@ -92,11 +92,14 @@ pub fn run_doctor() -> Result<()> {
 
     println!("\nOptional integrations:");
     for (tool, purpose) in [
-        ("fzf", "interactive jumping (pi / pd switch / pd query -i)"),
-        ("rg", "project text search (pd search / pdsearch)"),
-        ("fd", "fast file finding (pdedit / pdfind)"),
-        ("bat", "syntax-highlighted previews in pdsearch"),
-        ("tree", "directory tree display (pd tree)"),
+        (
+            "fzf",
+            "interactive jumping (pi / pado switch / pado query -i)",
+        ),
+        ("rg", "project text search (pado search / padosearch)"),
+        ("fd", "fast file finding (padoedit / padofind)"),
+        ("bat", "syntax-highlighted previews in padosearch"),
+        ("tree", "directory tree display (pado tree)"),
         ("padofetch", "project stats, health, deps, outdated"),
     ] {
         if command_in_path(tool) {

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
-use std::env;
-use std::process::{Command, exit};
+use std::process::Command;
+
+use super::common::{SilentExit, check_status, resolve_current_root};
 
 fn shell_quote(arg: &str) -> String {
     if !arg.is_empty()
@@ -16,9 +17,7 @@ fn shell_quote(arg: &str) -> String {
 
 fn run_project_action(action: &str, args: Vec<String>) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let cwd = env::current_dir().context("failed to get current directory")?;
-    let root = libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
-        .context("no project root found")?;
+    let root = resolve_current_root(&config, false)?;
 
     let custom_cmd = pado::ProjectConfig::load(&root)
         .context("failed to load .pado.toml")?
@@ -58,10 +57,7 @@ fn run_project_action(action: &str, args: Vec<String>) -> Result<()> {
         .status()
         .context("failed to execute command")?;
 
-    if !status.success() {
-        exit(status.code().unwrap_or(1));
-    }
-    Ok(())
+    check_status(status)
 }
 
 pub fn run_build(args: Vec<String>) -> Result<()> {
@@ -78,10 +74,7 @@ pub fn run_run(args: Vec<String>) -> Result<()> {
 
 pub fn run_exec(command: String) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let cwd = env::current_dir().context("failed to get current directory")?;
-
-    let root = libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
-        .context("no project root found")?;
+    let root = resolve_current_root(&config, false)?;
 
     let project_cfg = pado::ProjectConfig::load(&root)
         .context("failed to load .pado.toml")?
@@ -95,20 +88,17 @@ pub fn run_exec(command: String) -> Result<()> {
             .current_dir(&root)
             .status()
             .context("failed to execute command")?;
-        if !status.success() {
-            exit(status.code().unwrap_or(1));
-        }
-        Ok(())
+        check_status(status)
     } else {
         eprintln!("Command '{}' not found in .pado.toml", command);
-        exit(1);
+        Err(SilentExit(1).into())
     }
 }
 
 pub fn run_exec_all(command: Vec<String>, tag: Option<String>) -> Result<()> {
     if command.is_empty() {
         eprintln!("No command specified");
-        exit(1);
+        return Err(SilentExit(1).into());
     }
 
     let list = pado::load_project_list().context("failed to load project list")?;

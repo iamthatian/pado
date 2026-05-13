@@ -1,12 +1,12 @@
 use anyhow::{Context, Result};
-use pado::{GlobalConfig, is_excluded, load_project_list, normalize_key, save_project_list};
+use pado::{ExcludeMatcher, GlobalConfig, expand_tilde, load_project_list, save_project_list};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn run_import(from: String, path: Option<PathBuf>, merge: bool) -> Result<()> {
     let config = GlobalConfig::load().unwrap_or_default();
-    let excludes = config.effective_exclude_dirs();
+    let excludes = config.exclude_matcher();
     let max_age = config.effective_max_age();
     let mut list = load_project_list().context("failed to load project list")?;
 
@@ -35,7 +35,7 @@ fn import_zoxide(
     path: Option<&Path>,
     merge: bool,
     additional_markers: &[String],
-    excludes: &[String],
+    excludes: &ExcludeMatcher,
     max_age: f64,
 ) -> Result<usize> {
     let content = if let Some(file_path) = path {
@@ -74,19 +74,23 @@ fn import_zoxide(
         let dir = PathBuf::from(raw_path.trim());
         if !dir.is_dir()
             || !libpado::is_project_root_with_markers(&dir, additional_markers)
-            || is_excluded(&dir, excludes)
+            || excludes.matches_lexical(&dir)
         {
             continue;
         }
 
-        let key = normalize_key(&dir);
-        if list.projects.contains_key(&key) && !merge {
+        let Ok(canon) = dir.canonicalize() else {
+            continue;
+        };
+        if canon != dir && excludes.matches_lexical(&canon) {
+            continue;
+        }
+        if !merge && list.projects.contains_key(canon.to_string_lossy().as_ref()) {
             continue;
         }
 
-        if list.add_or_bump(dir, score.max(1.0), max_age).is_ok() {
-            count += 1;
-        }
+        list.add_or_bump_canonical(canon, score.max(1.0), max_age);
+        count += 1;
     }
 
     Ok(count)
@@ -96,7 +100,7 @@ fn import_projectile(
     list: &mut pado::ProjectList,
     path: Option<&Path>,
     merge: bool,
-    excludes: &[String],
+    excludes: &ExcludeMatcher,
     max_age: f64,
 ) -> Result<usize> {
     let resolved_path = if let Some(p) = path {
@@ -122,32 +126,27 @@ fn import_projectile(
     for raw in parse_elisp_strings(&content) {
         let expanded = expand_tilde(&raw);
         let dir = PathBuf::from(expanded.trim_end_matches('/'));
-        if !dir.is_dir() || is_excluded(&dir, excludes) {
+        if !dir.is_dir() || excludes.matches_lexical(&dir) {
             continue;
         }
-        let key = normalize_key(&dir);
-        if list.projects.contains_key(&key) && !merge {
+        let Ok(canon) = dir.canonicalize() else {
+            continue;
+        };
+        if canon != dir && excludes.matches_lexical(&canon) {
+            continue;
+        }
+        if !merge && list.projects.contains_key(canon.to_string_lossy().as_ref()) {
             continue;
         }
         if merge {
-            if list.add_or_bump(dir, 1.0, max_age).is_ok() {
-                count += 1;
-            }
-        } else if list.add_project(dir).is_ok() {
-            count += 1;
+            list.add_or_bump_canonical(canon, 1.0, max_age);
+        } else {
+            list.add_project_canonical(canon);
         }
+        count += 1;
     }
 
     Ok(count)
-}
-
-fn expand_tilde(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
-    {
-        return home.join(rest).to_string_lossy().to_string();
-    }
-    path.to_string()
 }
 
 fn parse_elisp_strings(input: &str) -> Vec<String> {
