@@ -1,15 +1,15 @@
-.TH PD 1 "2025" "pd 0.1.0" "User Commands"
+.TH PADO 1 "2025" "pado 0.1.0" "User Commands"
 .SH NAME
-pd \- find project root and perform project-aware operations
+pado \- find project root and perform project-aware operations
 .SH SYNOPSIS
-.B pd
+.B pado
 [\fIOPTIONS\fR] [\fICOMMAND\fR]
 .SH DESCRIPTION
-.B pd
+.B pado
 is a minimalist command-line tool that finds project root directories and provides project-aware operations. Like Emacs Projectile, it maintains a list of known projects for quick access and switching.
 .PP
 When run without arguments,
-.B pd
+.B pado
 prints the project root directory of the current working directory.
 .SH OPTIONS
 .TP
@@ -86,32 +86,38 @@ Discover projects recursively in directory (default depth: 3)
 .SS BUILD/TEST/RUN
 .TP
 .B build
-Build the project (auto-detects build system or uses .pd.toml)
+Build the project (auto-detects build system or uses .pado.toml)
 .TP
 .B test
-Test the project (auto-detects test framework or uses .pd.toml)
+Test the project (auto-detects test framework or uses .pado.toml)
 .TP
 .B run
-Run the project (auto-detects run command or uses .pd.toml)
+Run the project (auto-detects run command or uses .pado.toml)
 .TP
 .B compile
 Alias for build
 .TP
 .B exec COMMAND
-Execute a custom command from .pd.toml
+Execute a custom command from .pado.toml
 .TP
 .B exec\-all [\-\-tag TYPE] COMMAND...
 Execute command in all tracked projects
 .SS SHELL INTEGRATION
 .TP
+.B init [SHELL] [\-\-cmd NAME] [\-\-no\-cmd] [\-\-hook MODE]
+Output shell integration script (auto-detects shell from $SHELL)
+.TP
 .B prompt
 Get prompt string (project:type) for shell integration
+.TP
+.B completions SHELL
+Generate static shell completion scripts. For dynamic, frecency-ranked completions, regenerate on shell startup using \fBCOMPLETE=zsh pado\fR, \fBCOMPLETE=bash pado\fR, or \fBCOMPLETE=fish pado\fR.
 .SS CONFIGURATION
 .TP
 .B config [\-\-path] [\-\-edit] [\-\-show]
 Show or edit configuration
 .SH PROJECT DETECTION
-.B pd
+.B pado
 detects project roots by searching for marker files in the current directory and its ancestors:
 .PP
 .RS
@@ -139,13 +145,13 @@ detects project roots by searching for marker files in the current directory and
 Global configuration is stored in:
 .RS
 .B Linux/BSD:
-$XDG_CONFIG_HOME/pd/config.toml (default: ~/.config/pd/config.toml)
+$XDG_CONFIG_HOME/pado/config.toml (default: ~/.config/pado/config.toml)
 .br
 .B macOS:
-~/Library/Application Support/pd/config.toml
+~/Library/Application Support/pado/config.toml
 .br
 .B Windows:
-%APPDATA%\\pd\\config.toml
+%APPDATA%\\pado\\config.toml
 .RE
 .PP
 Configuration is entirely optional. Available settings:
@@ -161,7 +167,7 @@ sort_order = "time"           # Default: time, access, or name
 .br
 output_format = "table"       # Default: table, paths, or json
 .br
-recent_limit = 10             # Default limit for pd recent
+recent_limit = 10             # Default limit for pado recent
 .RE
 .PP
 .B [indexing]
@@ -182,13 +188,13 @@ show_full_path = false        # Show full path vs project name
 .RS
 auto_star_on_add = false              # Auto-star new projects
 .br
-auto_add_on_cd = true                 # Auto-add when running pd
+auto_add_on_cd = true                 # Auto-add when running pado
 .br
 require_confirmation_on_clear = true  # Confirm before clearing all
 .RE
 .SH PROJECT CONFIGURATION
 Projects can define custom commands in
-.B .pd.toml
+.B .pado.toml
 in the project root:
 .PP
 .RS
@@ -206,12 +212,12 @@ Add to your shell's RC file:
 .PP
 .B Bash/Zsh:
 .RS
-eval "$(pd init)"
+eval "$(pado init)"
 .RE
 .PP
 .B Fish:
 .RS
-pd init | source
+pado init | source
 .RE
 .PP
 This provides helper functions:
@@ -219,31 +225,31 @@ This provides helper functions:
 .B pdroot
 \- Jump to project root
 .br
-.B pdfind
+.B padofind
 \- Find files with fzf
 .br
-.B pdsearch
+.B padosearch
 \- Search with ripgrep
 .br
-.B pdedit
+.B padoedit
 \- Interactive file edit
 .br
-.B pdtree
+.B padotree
 \- Show project tree
 .br
-.B pdswitch
+.B padoswitch
 \- Interactive project switcher
 .br
-.B pdrecent
+.B padorecent
 \- Recent projects switcher
 .br
-.B pdstarred
+.B padostarred
 \- Starred projects switcher
 .br
-.B pdbuild, pdtest, pdrun
+.B padobuild, padotest, padorun
 \- Build/test/run shortcuts
 .br
-.B pdstats
+.B padostats
 \- Project statistics
 .br
 .B pdstar
@@ -252,23 +258,23 @@ This provides helper functions:
 .B pdrec
 \- Show recent projects
 .br
-.B pd_prompt
+.B pado_prompt
 \- For PS1 integration
 .RE
 .SH PROJECT TRACKING
 Projects are automatically tracked when accessed. The project list is stored in:
 .RS
 .B Linux/BSD:
-$XDG_DATA_HOME/pd/projects.json (default: ~/.local/share/pd/projects.json)
+$XDG_DATA_HOME/pado/projects.json (default: ~/.local/share/pado/projects.json)
 .br
 .B macOS:
-~/Library/Application Support/pd/projects.json
+~/Library/Application Support/pado/projects.json
 .br
 .B Windows:
-%APPDATA%\\pd\\projects.json
+%APPDATA%\\pado\\projects.json
 .RE
 .SH BUILD SYSTEM DETECTION
-.B pd
+.B pado
 auto-detects build systems and provides appropriate commands:
 .RS
 Cargo (Rust), npm/yarn/pnpm/bun (JavaScript), Maven/Gradle (Java),
@@ -287,44 +293,44 @@ Project root not found
 Other errors
 .SH EXAMPLES
 .TP
-.B pd
+.B pado
 Print project root of current directory
 .TP
-.B pd info
+.B pado info
 Show detailed information about current project
 .TP
-.B pd list --sort-by access --starred
+.B pado list --sort-by access --starred
 List starred projects sorted by access frequency
 .TP
-.B pd switch --recent
+.B pado switch --recent
 Interactive switcher for recent projects
 .TP
-.B pd discover ~/projects -d 5
+.B pado discover ~/projects -d 5
 Find all projects under ~/projects (max depth 5)
 .TP
-.B pd build
+.B pado build
 Build current project using auto-detected build system
 .TP
-.B pd exec-all --tag rust "cargo update"
+.B pado exec-all --tag rust "cargo update"
 Run cargo update in all Rust projects
 .TP
-.B eval "$(pd init)"
+.B eval "$(pado init)"
 Set up shell integration
 .SH FILES
 .TP
-.B ~/.config/pd/config.toml
+.B ~/.config/pado/config.toml
 Global configuration (Linux/BSD)
 .TP
-.B ~/Library/Application Support/pd/config.toml
+.B ~/Library/Application Support/pado/config.toml
 Global configuration (macOS)
 .TP
-.B ~/.local/share/pd/projects.json
+.B ~/.local/share/pado/projects.json
 Project list database (Linux/BSD)
 .TP
-.B ~/Library/Application Support/pd/projects.json
+.B ~/Library/Application Support/pado/projects.json
 Project list database (macOS)
 .TP
-.B .pd.toml
+.B .pado.toml
 Project-specific configuration (in project root)
 .SH SEE ALSO
 .BR tree (1),
@@ -333,7 +339,7 @@ Project-specific configuration (in project root)
 .BR fd (1),
 .BR git (1)
 .SH BUGS
-Report bugs at: https://github.com/yourusername/pd/issues
+Report bugs at: https://github.com/yourusername/pado/issues
 .SH AUTHOR
 Written by Ian Park
 .SH COPYRIGHT

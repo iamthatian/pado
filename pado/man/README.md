@@ -1,12 +1,12 @@
 # Man Pages
 
-This directory contains man pages for `pd`.
+This directory contains man pages for `pado`.
 
 ## Files
 
-- `pd.1` - Main command manual (section 1: User Commands)
-- `pd-config.5` - Global configuration file format (section 5: File Formats)
-- `pd-project.5` - Project-specific configuration file format (section 5: File Formats)
+- `pado.1` - Main command manual (section 1: User Commands)
+- `pado-config.5` - Global configuration file format (section 5: File Formats)
+- `pado-project.5` - Project-specific configuration file format (section 5: File Formats)
 
 ## Installation
 
@@ -14,9 +14,9 @@ This directory contains man pages for `pd`.
 
 ```bash
 # Copy man pages to standard locations
-sudo cp pd.1 /usr/local/share/man/man1/
-sudo cp pd-config.5 /usr/local/share/man/man5/
-sudo cp pd-project.5 /usr/local/share/man/man5/
+sudo cp pado.1 /usr/local/share/man/man1/
+sudo cp pado-config.5 /usr/local/share/man/man5/
+sudo cp pado-project.5 /usr/local/share/man/man5/
 
 # Update man database
 sudo mandb  # Linux
@@ -33,18 +33,18 @@ sudo makewhatis /usr/local/share/man  # macOS
 ### Viewing
 
 ```bash
-man pd
-man pd-config
-man pd-project
+man pado
+man pado-config
+man pado-project
 ```
 
 ### Previewing Without Installing
 
 ```bash
 # From man directory
-man ./pd.1
-man ./pd-config.5
-man ./pd-project.5
+man ./pado.1
+man ./pado-config.5
+man ./pado-project.5
 ```
 
 ## Format

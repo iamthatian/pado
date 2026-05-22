@@ -1,12 +1,12 @@
-.TH PD-PROJECT 5 "2025" "pd 0.1.0" "File Formats"
+.TH PADO-PROJECT 5 "2025" "pado 0.1.0" "File Formats"
 .SH NAME
-pd-project \- project-specific configuration for pd
+pado-project \- project-specific configuration for pado
 .SH SYNOPSIS
-.B .pd.toml
+.B .pado.toml
 (in project root directory)
 .SH DESCRIPTION
 The
-.B .pd.toml
+.B .pado.toml
 file allows projects to define custom commands for build, test, run, and other operations. This file is optional and resides in the project root directory.
 .SH FORMAT
 .SS [commands]
@@ -28,17 +28,17 @@ docs = "cargo doc --open"
 .SH USAGE
 Commands are executed using:
 .TP
-.B pd build
+.B pado build
 Runs the "build" command if defined, otherwise auto-detects
 .TP
-.B pd test
+.B pado test
 Runs the "test" command if defined, otherwise auto-detects
 .TP
-.B pd run
+.B pado run
 Runs the "run" command if defined, otherwise auto-detects
 .TP
-.B pd exec COMMAND
-Runs any custom command (e.g., pd exec dev, pd exec deploy)
+.B pado exec COMMAND
+Runs any custom command (e.g., pado exec dev, pado exec deploy)
 .SH EXAMPLES
 .SS Rust Project
 .RS
@@ -89,9 +89,9 @@ client = "cd client && npm start"
 .RE
 .SH AUTO-DETECTION
 If
-.B .pd.toml
+.B .pado.toml
 is not present or doesn't define a command,
-.B pd
+.B pado
 auto-detects the build system:
 .RS
 .B Cargo
@@ -119,9 +119,9 @@ auto-detects the build system:
 → cmake --build, ctest, ./build/app
 .RE
 .SH SEE ALSO
-.BR pd (1),
-.BR pd-config (5)
+.BR pado (1),
+.BR pado-config (5)
 .SH BUGS
-Report bugs at: https://github.com/yourusername/pd/issues
+Report bugs at: https://github.com/yourusername/pado/issues
 .SH AUTHOR
 Written by Ian Park

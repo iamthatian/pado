@@ -1,18 +1,18 @@
-.TH PD-CONFIG 5 "2025" "pd 0.1.0" "File Formats"
+.TH PADO-CONFIG 5 "2025" "pado 0.1.0" "File Formats"
 .SH NAME
-pd-config \- configuration file for pd
+pado-config \- configuration file for pado
 .SH SYNOPSIS
-.B ~/.config/pd/config.toml
+.B ~/.config/pado/config.toml
 (Linux/BSD)
 .br
-.B ~/Library/Application Support/pd/config.toml
+.B ~/Library/Application Support/pado/config.toml
 (macOS)
 .br
-.B %APPDATA%\\pd\\config.toml
+.B %APPDATA%\\pado\\config.toml
 (Windows)
 .SH DESCRIPTION
 The
-.B pd
+.B pado
 configuration file uses TOML format and is entirely optional. All settings have sensible defaults.
 .SH FORMAT
 .SS [markers]
@@ -32,7 +32,7 @@ Default preferences for commands.
 [defaults]
 sort_order = "time"        # time, access, or name
 output_format = "table"    # table, paths, or json
-recent_limit = 10          # default for pd recent
+recent_limit = 10          # default for pado recent
 .fi
 .RE
 .SS [indexing]
@@ -58,13 +58,13 @@ show_full_path = false     # show full path vs name
 .PP
 Prompt format examples:
 .RS
-"{name}:{type}" → "pd:rust"
+"{name}:{type}" → "pado:rust"
 .br
-"[{name}]" → "[pd]"
+"[{name}]" → "[pado]"
 .br
-"󱘗 {name}" → "󱘗 pd"
+"󱘗 {name}" → "󱘗 pado"
 .br
-"{type}:{name}" → "rust:pd"
+"{type}:{name}" → "rust:pado"
 .RE
 .SS [behavior]
 Behavioral settings.
@@ -73,8 +73,8 @@ Behavioral settings.
 .nf
 [behavior]
 auto_star_on_add = false              # auto-star new projects
-auto_add_on_cd = true                 # auto-add on pd access
-require_confirmation_on_clear = true  # confirm pd clear
+auto_add_on_cd = true                 # auto-add on pado access
+require_confirmation_on_clear = true  # confirm pado clear
 .fi
 .RE
 .SH EXAMPLES
@@ -118,21 +118,21 @@ require_confirmation_on_clear = true
 .RE
 .SH MANAGEMENT
 .TP
-.B pd config
+.B pado config
 Show config location and status
 .TP
-.B pd config --path
+.B pado config --path
 Show full path to config file
 .TP
-.B pd config --show
+.B pado config --show
 Display current configuration
 .TP
-.B pd config --edit
+.B pado config --edit
 Edit in $EDITOR (creates with defaults if missing)
 .SH SEE ALSO
-.BR pd (1),
-.BR pd-project (5)
+.BR pado (1),
+.BR pado-project (5)
 .SH BUGS
-Report bugs at: https://github.com/yourusername/pd/issues
+Report bugs at: https://github.com/yourusername/pado/issues
 .SH AUTHOR
 Written by Ian Park

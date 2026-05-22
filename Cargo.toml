@@ -15,7 +15,7 @@ phf = { version = "0.14", features = ["macros"] }
 thiserror = "2.0"
 anyhow = "1.0"
 clap = { version = "4.6", features = ["derive"] }
-clap_complete = "4.6"
+clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
 globset = "0.4"
 ignore = "0.4"
 
@@ -29,3 +29,4 @@ comfy-table = "8.0"
 tempfile = "3.27"
 criterion = "0.8"
 proptest = "1.12"
+gix = { version = "0.91", default-features = false, features = ["sha1", "status"] }

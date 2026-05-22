@@ -1,8 +1,8 @@
-# pado (pd)
+# pado
 
 A tidal flow through your projects.
 
-Like the tide flows naturally between shores, `pd` helps you flow naturally between your projects.
+Like the tide flows naturally between shores, `pado` helps you flow naturally between your projects.
 
 ## Philosophy
 
@@ -23,10 +23,33 @@ Add to your shell config:
 
 ```bash
 # bash/zsh
-eval "$(pd init)"
+eval "$(pado init)"
 
 # fish
-pd init | source
+pado init | source
+```
+
+### Shell Completions
+
+For dynamic, frecency-ranked completions (`query`, `remove`, `star`, `star --unstar`, `exec`), regenerate the registration script on shell startup (recommended by `clap_complete` since the dynamic protocol is unstable):
+
+```bash
+# zsh (~/.zshrc)
+source <(COMPLETE=zsh pado)
+
+# bash (~/.bashrc)
+source <(COMPLETE=bash pado)
+
+# fish (~/.config/fish/config.fish)
+COMPLETE=fish pado | source
+```
+
+Static completion scripts are also supported:
+
+```bash
+pado completions zsh > _pado
+pado completions bash > pado.bash
+pado completions fish > ~/.config/fish/completions/pado.fish
 ```
 
 ## Usage
@@ -35,57 +58,57 @@ pd init | source
 
 ```bash
 # Find project root (default behavior)
-pd
+pado
 
 # Interactive project switcher (requires fzf)
-pd switch
+pado switch
 
 # List all tracked projects
-pd list
+pado list
 
 # Show recent projects
-pd recent
+pado recent
 
 # Add current directory as tracked project
-pd add
+pado add
 
 # Star/favorite a project
-pd star
+pado star
 
 # Configure pado
-pd config --show
+pado config --show
 ```
 
 ### Shell Functions
 
-After running `pd init`, you get these shell functions:
+After running `pado init`, you get these shell functions:
 
 ```bash
 # Jump to project root
-pdcd
+padocd
 
 # Find files interactively (requires fzf + fd)
-pdedit
+padoedit
 
 # Search in project (requires rg + fzf)
-pdsearch
+padosearch
 
 # Interactive project jump with actions
-pdjump
+padojump
 
 # Show project statistics
-pdstats
+padoinfo
 
 # Build/test/run (auto-detects build system)
-pdbuild
-pdtest
-pdrun
+padobuild
+padotest
+padorun
 
 # Show dependencies
-pddeps
+padodeps
 
 # Check for outdated dependencies
-pdoutdated
+padooutdated
 ```
 
 ### Project Tracking
@@ -93,16 +116,16 @@ pdoutdated
 Projects are automatically tracked when accessed. Manage them with:
 
 ```bash
-pd list                    # List all projects
-pd list --starred          # Show only starred
-pd list --sort-by access   # Sort by access frequency
-pd recent --limit 5        # Show 5 most recent
-pd switch --recent         # Switch to recent project
-pd switch --starred        # Switch to starred project
-pd remove                  # Remove project (interactive)
-pd cleanup                 # Remove missing projects
-pd discover ~/dev          # Find all projects in directory
-pd clear                   # Clear all tracked projects
+pado list                    # List all projects
+pado list --starred          # Show only starred
+pado list --sort-by access   # Sort by access frequency
+pado recent --limit 5        # Show 5 most recent
+pado switch --recent         # Switch to recent project
+pado switch --starred        # Switch to starred project
+pado remove                  # Remove project (interactive)
+pado cleanup                 # Remove missing projects
+pado discover ~/dev          # Find all projects in directory
+pado clear                   # Clear all tracked projects
 ```
 
 ## Configuration
@@ -111,7 +134,7 @@ Configuration is optional. Create `~/.config/pado/config.toml`:
 
 ```toml
 [defaults]
-sort_order = "access"      # "time", "access", or "name"
+sort_order = "frecency"    # "frecency", "time", "access", or "name"
 output_format = "table"    # "table", "paths", or "json"
 recent_limit = 10
 
@@ -126,7 +149,7 @@ auto_add_on_cd = true
 
 ### Project-Specific Config
 
-Add `.pd.toml` in project root for custom commands:
+Add `.pado.toml` in project root for custom commands:
 
 ```toml
 [commands]
@@ -138,8 +161,8 @@ deploy = "./scripts/deploy.sh"
 
 Then use:
 ```bash
-pd build     # Runs custom build command
-pd exec deploy   # Runs custom deploy command
+pado build     # Runs custom build command
+pado exec deploy   # Runs custom deploy command
 ```
 
 ## Shell Prompt Integration
@@ -148,15 +171,15 @@ Add project info to your prompt:
 
 ```bash
 # bash
-PS1='[$(pd_prompt)] \w \$ '
+PS1='[$(pado_prompt)] \w \$ '
 
 # zsh
-PROMPT='[$(pd_prompt)] %~ %# '
+PROMPT='[$(pado_prompt)] %~ %# '
 
 # fish (add to fish_prompt function)
 function fish_prompt
     set_color blue
-    echo -n (pd_prompt)
+    echo -n (pado_prompt)
     set_color normal
     echo -n ' '
     echo -n (prompt_pwd)' > '
@@ -169,17 +192,17 @@ Execute commands across all projects:
 
 ```bash
 # Run in all projects
-pd exec-all git status
+pado exec-all git status
 
 # Run in specific project types
-pd exec-all --tag rust cargo check
-pd exec-all --tag node npm outdated
+pado exec-all --tag rust cargo check
+pado exec-all --tag node npm outdated
 ```
 
 ## Project Statistics
 
 ```bash
-pd stats    # Show tracked project statistics
+pado stats    # Show tracked project statistics
 ```
 
 Output includes:
