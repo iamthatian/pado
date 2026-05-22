@@ -1,6 +1,6 @@
 # Pado shell integration for bash
 # Add this to your ~/.bashrc or ~/.bash_profile:
-#   eval "$(pd init bash)"
+#   eval "$(pado init bash)"
 
 __pado_cd() {
     \builtin cd -- "$@" || return
@@ -15,7 +15,7 @@ __PADO_HOOK_BLOCK__
 __PADO_CMD__() {
     if [[ "$#" -eq 0 ]]; then
         local root
-        if root="$(command pd 2>/dev/null)" && [[ -n "$root" && "$PWD" != "$root" ]]; then
+        if root="$(command pado 2>/dev/null)" && [[ -n "$root" && "$PWD" != "$root" ]]; then
             __pado_cd "$root"
         else
             __PADO_CMD_I__
@@ -26,50 +26,50 @@ __PADO_CMD__() {
         __pado_cd "$1"
     else
         local result
-        result="$(command pd query --exclude "$PWD" -- "$@")" && __pado_cd "$result"
+        result="$(command pado query --exclude "$PWD" -- "$@")" && __pado_cd "$result"
     fi
 }
 
 __PADO_CMD_I__() {
     local result
-    result="$(command pd query --interactive -- "$@")" && __pado_cd "$result"
+    result="$(command pado query --interactive -- "$@")" && __pado_cd "$result"
 }
 # __PADO_CMD_END__
 
-pdcd() {
+padocd() {
     local root
-    root=$(command pd) || return
+    root=$(command pado) || return
     __pado_cd "$root"
 }
 
-pdfind() {
+padofind() {
     local root
-    root=$(command pd) || return
+    root=$(command pado) || return
     if command -v fzf &>/dev/null && command -v fd &>/dev/null; then
         (__pado_cd "$root" && fd --type f | fzf)
     else
-        echo "pdfind requires fzf and fd to be installed" >&2
+        echo "padofind requires fzf and fd to be installed" >&2
         return 1
     fi
 }
 
-pdgrep() {
+padogrep() {
     local root
-    root=$(command pd) || return
+    root=$(command pado) || return
     if command -v rg &>/dev/null; then
         (__pado_cd "$root" && rg "$@")
     else
-        echo "pdgrep requires ripgrep (rg) to be installed" >&2
+        echo "padogrep requires ripgrep (rg) to be installed" >&2
         return 1
     fi
 }
 
-pdsearch() {
+padosearch() {
     local root result file line
-    root=$(command pd) || return
+    root=$(command pado) || return
 
     if ! command -v rg &>/dev/null || ! command -v fzf &>/dev/null; then
-        echo "pdsearch requires both ripgrep (rg) and fzf" >&2
+        echo "padosearch requires both ripgrep (rg) and fzf" >&2
         return 1
     fi
 
@@ -102,9 +102,9 @@ pdsearch() {
     fi
 }
 
-pdedit() {
+padoedit() {
     local root file
-    root=$(command pd) || return
+    root=$(command pado) || return
 
     if command -v fzf &>/dev/null && command -v fd &>/dev/null; then
         __pado_cd "$root" || return
@@ -114,33 +114,33 @@ pdedit() {
 
         "${EDITOR:-vi}" "$file"
     else
-        echo "pdedit requires fzf and fd to be installed" >&2
+        echo "padoedit requires fzf and fd to be installed" >&2
         return 1
     fi
 }
 
-pdswitch() {
+padoswitch() {
     local target
-    target="$(command pd switch --print-only "$@")" && __pado_cd "$target"
+    target="$(command pado switch --print-only "$@")" && __pado_cd "$target"
 }
 
-pdrecent() {
-    pdswitch --recent
+padorecent() {
+    padoswitch --recent
 }
 
-pdstarred() {
-    pdswitch --starred
+padostarred() {
+    padoswitch --starred
 }
 
-pdjump() {
+padojump() {
     local root action
 
     if ! command -v fzf &>/dev/null; then
-        echo "pdjump requires fzf to be installed" >&2
+        echo "padojump requires fzf to be installed" >&2
         return 1
     fi
 
-    root="$(command pd query --interactive)" || return
+    root="$(command pado query --interactive)" || return
     __pado_cd "$root" || return
 
     action=$(printf "Find files\nSearch text\nShow tree\n" |
@@ -149,56 +149,56 @@ pdjump() {
     [[ -z "$action" ]] && return 0
 
     case "$action" in
-        "Find files") pdedit ;;
-        "Search text") pdsearch ;;
-        "Show tree") pdtree ;;
+        "Find files") padoedit ;;
+        "Search text") padosearch ;;
+        "Show tree") padotree ;;
         *) echo "Unknown action: $action" ;;
     esac
 }
 
-pdinfo() {
+padoinfo() {
     command padofetch info "$@"
 }
 
-pdhealth() {
+padohealth() {
     command padofetch health "$@"
 }
 
-pddeps() {
+padodeps() {
     command padofetch deps "$@"
 }
 
-pdoutdated() {
+padooutdated() {
     command padofetch outdated "$@"
 }
 
-pdbuild() {
-    command pd build "$@"
+padobuild() {
+    command pado build "$@"
 }
 
-pdcompile() {
-    command pd build "$@"
+padocompile() {
+    command pado build "$@"
 }
 
-pdtest() {
-    command pd test "$@"
+padotest() {
+    command pado test "$@"
 }
 
-pdrun() {
-    command pd run "$@"
+padorun() {
+    command pado run "$@"
 }
 
-pdtree() {
-    command pd tree
+padotree() {
+    command pado tree
 }
 
-pdfiles() {
-    command pd files "$@"
+padofiles() {
+    command pado files "$@"
 }
 
-pd_prompt() {
+pado_prompt() {
     local info
-    info=$(command pd prompt 2>/dev/null)
+    info=$(command pado prompt 2>/dev/null)
     if [[ -n "$info" ]]; then
         echo "$info"
     fi

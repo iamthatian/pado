@@ -1,6 +1,6 @@
 # Pado shell integration for fish
 # Add this to your ~/.config/fish/config.fish:
-#   pd init fish | source
+#   pado init fish | source
 
 function __pado_cd
     builtin cd $argv
@@ -16,7 +16,7 @@ __PADO_HOOK_BLOCK__
 function __PADO_CMD__
     set -l argc (count $argv)
     if test $argc -eq 0
-        set -l root (command pd 2>/dev/null)
+        set -l root (command pado 2>/dev/null)
         if test $status -eq 0 -a -n "$root" -a "$PWD" != "$root"
             __pado_cd "$root"
         else
@@ -27,51 +27,51 @@ function __PADO_CMD__
     else if test $argc -eq 1 -a -d "$argv[1]"
         __pado_cd "$argv[1]"
     else
-        set -l result (command pd query --exclude "$PWD" -- $argv)
+        set -l result (command pado query --exclude "$PWD" -- $argv)
         and __pado_cd "$result"
     end
 end
 
 function __PADO_CMD_I__
-    set -l result (command pd query --interactive -- $argv)
+    set -l result (command pado query --interactive -- $argv)
     and __pado_cd "$result"
 end
 # __PADO_CMD_END__
 
-function pdcd
-    set -l root (command pd)
+function padocd
+    set -l root (command pado)
     or return
     __pado_cd "$root"
 end
 
-function pdfind
-    set -l root (command pd)
+function padofind
+    set -l root (command pado)
     or return
     if command -v fzf >/dev/null; and command -v fd >/dev/null
         __pado_cd "$root"; and fd --type f | fzf
     else
-        echo "pdfind requires fzf and fd to be installed" >&2
+        echo "padofind requires fzf and fd to be installed" >&2
         return 1
     end
 end
 
-function pdgrep
-    set -l root (command pd)
+function padogrep
+    set -l root (command pado)
     or return
     if command -v rg >/dev/null
         __pado_cd "$root"; and rg $argv
     else
-        echo "pdgrep requires ripgrep (rg) to be installed" >&2
+        echo "padogrep requires ripgrep (rg) to be installed" >&2
         return 1
     end
 end
 
-function pdsearch
-    set -l root (command pd)
+function padosearch
+    set -l root (command pado)
     or return
 
     if not type -q rg; or not type -q fzf
-        echo "pdsearch requires both ripgrep (rg) and fzf" >&2
+        echo "padosearch requires both ripgrep (rg) and fzf" >&2
         return 1
     end
 
@@ -105,8 +105,8 @@ function pdsearch
     end
 end
 
-function pdedit
-    set -l root (command pd)
+function padoedit
+    set -l root (command pado)
     or return
 
     if command -v fzf >/dev/null; and command -v fd >/dev/null
@@ -117,31 +117,31 @@ function pdedit
             eval "$EDITOR" "$file"
         end
     else
-        echo "pdedit requires fzf and fd to be installed" >&2
+        echo "padoedit requires fzf and fd to be installed" >&2
         return 1
     end
 end
 
-function pdswitch
-    set -l target (command pd switch --print-only $argv)
+function padoswitch
+    set -l target (command pado switch --print-only $argv)
     and __pado_cd "$target"
 end
 
-function pdrecent
-    pdswitch --recent
+function padorecent
+    padoswitch --recent
 end
 
-function pdstarred
-    pdswitch --starred
+function padostarred
+    padoswitch --starred
 end
 
-function pdjump
+function padojump
     if not type -q fzf
-        echo "pdjump requires fzf to be installed" >&2
+        echo "padojump requires fzf to be installed" >&2
         return 1
     end
 
-    set -l root (command pd query --interactive)
+    set -l root (command pado query --interactive)
     or return
     __pado_cd "$root"; or return
 
@@ -152,58 +152,58 @@ function pdjump
 
     switch $action
         case "Find files"
-            pdedit
+            padoedit
         case "Search text"
-            pdsearch
+            padosearch
         case "Show tree"
-            pdtree
+            padotree
         case '*'
             echo "Unknown action: $action"
     end
 end
 
-function pdinfo
+function padoinfo
     command padofetch info $argv
 end
 
-function pdhealth
+function padohealth
     command padofetch health $argv
 end
 
-function pddeps
+function padodeps
     command padofetch deps $argv
 end
 
-function pdoutdated
+function padooutdated
     command padofetch outdated $argv
 end
 
-function pdbuild
-    command pd build $argv
+function padobuild
+    command pado build $argv
 end
 
-function pdcompile
-    command pd build $argv
+function padocompile
+    command pado build $argv
 end
 
-function pdtest
-    command pd test $argv
+function padotest
+    command pado test $argv
 end
 
-function pdrun
-    command pd run $argv
+function padorun
+    command pado run $argv
 end
 
-function pdtree
-    command pd tree
+function padotree
+    command pado tree
 end
 
-function pdfiles
-    command pd files $argv
+function padofiles
+    command pado files $argv
 end
 
-function pd_prompt
-    set -l info (command pd prompt 2>/dev/null)
+function pado_prompt
+    set -l info (command pado prompt 2>/dev/null)
     if test -n "$info"
         echo -n "[$info]"
     end
