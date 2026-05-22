@@ -1,5 +1,6 @@
-use anyhow::Result;
 use clap::Parser;
+use std::io::{self, Write};
+use std::process::ExitCode;
 
 mod ascii;
 mod ascii_data;
@@ -9,9 +10,9 @@ mod stats;
 mod utils;
 
 use cli::{Cli, Commands};
-use commands::{InfoOptions, run_deps, run_health, run_info, run_outdated};
+use commands::{InfoOptions, SilentExit, run_deps, run_health, run_info, run_outdated};
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     let cli = Cli::parse();
 
     let info_opts = InfoOptions {
@@ -20,14 +21,28 @@ fn main() -> Result<()> {
         ascii: cli.ascii,
         json: cli.json,
         workspace: cli.workspace,
+        dirty: cli.dirty || cli.untracked || cli.full,
+        untracked: cli.untracked || cli.full,
+        history: cli.history || cli.full,
     };
 
     let command = cli.command.unwrap_or(Commands::Info);
 
-    match command {
+    let result = match command {
         Commands::Info => run_info(info_opts),
         Commands::Health => run_health(),
         Commands::Deps => run_deps(),
         Commands::Outdated => run_outdated(),
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            if let Some(silent) = e.downcast_ref::<SilentExit>() {
+                return ExitCode::from((silent.0 & 0xff) as u8);
+            }
+            _ = writeln!(io::stderr(), "Error: {e:?}");
+            ExitCode::FAILURE
+        }
     }
 }

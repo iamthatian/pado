@@ -15,17 +15,15 @@ name = "padofetch"
 path = "src/main.rs"
 
 [dependencies]
-libpado = { version = "0.1.0", path = "../libpado" }
+libpado = { version = "0.1.0", path = "../libpado", features = ["vcs-git"] }
 anyhow.workspace = true
 clap.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-toml.workspace = true
 
 # padofetch-specific heavy dependencies
 tokei = "15.0"
-gix = { version = "0.91", default-features = false, features = ["sha1"] }
 
 [dev-dependencies]
 tempfile.workspace = true

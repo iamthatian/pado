@@ -256,3 +256,222 @@ fn test_padofetch_workspace_polyglot_vendor_filter_and_override() {
     let override_text = String::from_utf8_lossy(&override_out.stdout);
     assert!(override_text.contains("========================== ======="));
 }
+
+#[test]
+fn test_padofetch_vcs_cheap_default_and_opt_in_flags() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("vcs-demo");
+    fs::create_dir_all(&repo).unwrap();
+
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "Tester")
+            .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+            .env("GIT_COMMITTER_NAME", "Tester")
+            .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    };
+
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Tester"]);
+    run_git(&["config", "user.email", "tester@example.com"]);
+    run_git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://example.com/demo/vcs-demo.git",
+    ]);
+    fs::write(repo.join("Cargo.toml"), "[package]\nname = \"vcs-demo\"\n").unwrap();
+    fs::write(repo.join("main.rs"), "fn main() {}\n").unwrap();
+    run_git(&["add", "."]);
+    run_git(&["commit", "-m", "init"]);
+
+    // Default info: cheap metadata only (no status, no history)
+    let default_json = Command::new(padofetch_bin())
+        .current_dir(&repo)
+        .args(["info", "--json"])
+        .output()
+        .unwrap();
+    assert!(default_json.status.success());
+    let parsed: serde_json::Value = serde_json::from_slice(&default_json.stdout).unwrap();
+    assert_eq!(parsed["vcs"]["vcs"], "git");
+    assert_eq!(parsed["vcs"]["revision"]["branch"], "main");
+    assert_eq!(
+        parsed["vcs"]["remote_url"],
+        "https://example.com/demo/vcs-demo.git"
+    );
+    assert!(parsed["vcs"]["head_timestamp"].is_i64());
+    assert!(parsed["vcs"].get("status").is_none());
+    assert!(parsed["vcs"].get("history").is_none());
+
+    // Opt-in --dirty + --untracked + --history (--full)
+    fs::write(repo.join("untracked.txt"), "hello\n").unwrap();
+    let full_json = Command::new(padofetch_bin())
+        .current_dir(&repo)
+        .args(["info", "--json", "--full"])
+        .output()
+        .unwrap();
+    assert!(full_json.status.success());
+    let full: serde_json::Value = serde_json::from_slice(&full_json.stdout).unwrap();
+    assert_eq!(full["vcs"]["status"]["tracked_dirty"], false);
+    assert_eq!(full["vcs"]["status"]["has_untracked"], true);
+    assert_eq!(full["vcs"]["history"]["total_commits"], 1);
+    assert_eq!(full["vcs"]["history"]["contributors"][0]["name"], "Tester");
+
+    // Health check recognizes Jujutsu repos
+    let jj_proj = tmp.path().join("jj-app");
+    fs::create_dir_all(jj_proj.join(".jj")).unwrap();
+    fs::write(jj_proj.join("Cargo.toml"), "[package]\nname = \"jj-app\"\n").unwrap();
+    let health = Command::new(padofetch_bin())
+        .current_dir(&jj_proj)
+        .arg("health")
+        .output()
+        .unwrap();
+    assert!(health.status.success());
+    let health_out = String::from_utf8_lossy(&health.stdout);
+    assert!(health_out.contains("Jujutsu repository"));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_padofetch_outdated_exit_semantics() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("rust-proj");
+    let bin_dir = tmp.path().join("bin");
+    let empty_bin = tmp.path().join("empty-bin");
+    fs::create_dir_all(&proj).unwrap();
+    fs::create_dir_all(&bin_dir).unwrap();
+    fs::create_dir_all(&empty_bin).unwrap();
+    fs::write(proj.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+
+    // Missing cargo executable prints contextual Error banner
+    let missing = Command::new(padofetch_bin())
+        .current_dir(&proj)
+        .env("PATH", &empty_bin)
+        .arg("outdated")
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    let missing_err = String::from_utf8_lossy(&missing.stderr);
+    assert!(missing_err.contains("Error:"), "stderr: {missing_err}");
+    assert!(missing_err.contains("cargo"), "stderr: {missing_err}");
+
+    // Child-process failure preserves exit code and suppresses extra Error banner
+    let fake_cargo = bin_dir.join("cargo");
+    fs::write(&fake_cargo, "#!/bin/sh\necho outdated-boom >&2\nexit 17\n").unwrap();
+    let mut perms = fs::metadata(&fake_cargo).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_cargo, perms.clone()).unwrap();
+
+    let failed = Command::new(padofetch_bin())
+        .current_dir(&proj)
+        .env("PATH", &bin_dir)
+        .arg("outdated")
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(17));
+    let fail_err = String::from_utf8_lossy(&failed.stderr);
+    assert!(fail_err.contains("outdated-boom"), "stderr: {fail_err}");
+    assert!(!fail_err.contains("Error:"), "stderr: {fail_err}");
+
+    // Signal termination exits non-zero (1) without extra Error banner
+    fs::write(&fake_cargo, "#!/bin/sh\nkill -TERM $$\n").unwrap();
+    fs::set_permissions(&fake_cargo, perms).unwrap();
+
+    let sig = Command::new(padofetch_bin())
+        .current_dir(&proj)
+        .env("PATH", &bin_dir)
+        .arg("outdated")
+        .output()
+        .unwrap();
+    assert!(!sig.status.success());
+    assert_ne!(sig.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&sig.stderr).contains("Error:"));
+}
+
+#[test]
+fn test_padofetch_json_language_schema_compatibility_and_filtering() {
+    let tmp = TempDir::new().unwrap();
+    let proj = tmp.path().join("schema-proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(
+        proj.join("Cargo.toml"),
+        "[package]\nname = \"schema-proj\"\n",
+    )
+    .unwrap();
+    fs::write(
+        proj.join("main.rs"),
+        "fn main() {\n    println!(\"hello\");\n}\n",
+    )
+    .unwrap();
+    // Large non-code JSON and Markdown files must not hijack dominant logo or polyglot
+    let huge_json = format!("{{\n{}}}", "\"k\": 1,\n".repeat(120));
+    fs::write(proj.join("data.json"), huge_json).unwrap();
+    fs::write(proj.join("README.md"), "# docs\n".repeat(80)).unwrap();
+
+    // 1. JSON compatibility fixture: internal `kind: tokei::LanguageType` must NOT serialize
+    let json_out = Command::new(padofetch_bin())
+        .current_dir(&proj)
+        .args(["info", "--json"])
+        .output()
+        .unwrap();
+    assert!(json_out.status.success());
+    let parsed: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let langs = parsed["languages"].as_array().unwrap();
+    assert!(!langs.is_empty());
+    let expected_keys = vec!["blanks", "code", "comments", "lines", "name"];
+    for entry in langs {
+        let obj = entry.as_object().unwrap();
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys, expected_keys,
+            "unexpected LanguageStats JSON keys: {obj:?}"
+        );
+    }
+
+    // 2. Non-code filtering: polyglot excludes JSON/Markdown so single-language Rust repo stays non-polyglot
+    let polyglot = parsed["polyglot"].as_array().unwrap();
+    assert!(
+        polyglot.is_empty(),
+        "expected non-code files to be excluded from polyglot, got: {polyglot:?}"
+    );
+
+    // 3. Dominant non-code filtering: ASCII logo still picks Rust over huge JSON/Markdown
+    let text_out = Command::new(padofetch_bin())
+        .current_dir(&proj)
+        .args(["info", "--no-color"])
+        .output()
+        .unwrap();
+    assert!(text_out.status.success());
+    let text = String::from_utf8_lossy(&text_out.stdout);
+    assert!(
+        text.contains("RRRRRRRR"),
+        "expected Rust logo despite huge JSON/Markdown, got:\n{text}"
+    );
+
+    // 4. Explicit --ascii overrides (alias + unknown fallback)
+    let py_override = Command::new(padofetch_bin())
+        .current_dir(&proj)
+        .args(["info", "--no-color", "--ascii", "py"])
+        .output()
+        .unwrap();
+    assert!(py_override.status.success());
+    assert!(
+        String::from_utf8_lossy(&py_override.stdout).contains("========================== =======")
+    );
+
+    let unknown_override = Command::new(padofetch_bin())
+        .current_dir(&proj)
+        .args(["info", "--no-color", "--ascii", "nonexistent-lang-xyz"])
+        .output()
+        .unwrap();
+    assert!(unknown_override.status.success());
+    assert!(String::from_utf8_lossy(&unknown_override.stdout).contains("P A D O"));
+}

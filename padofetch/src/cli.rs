@@ -30,11 +30,40 @@ pub struct Cli {
     )]
     pub workspace: bool,
 
+    #[arg(
+        long,
+        global = true,
+        help = "Include tracked working-tree dirty status (opt-in)"
+    )]
+    pub dirty: bool,
+
+    #[arg(
+        long,
+        global = true,
+        help = "Include untracked file detection in dirty status (implies --dirty, opt-in)"
+    )]
+    pub untracked: bool,
+
+    #[arg(
+        long,
+        global = true,
+        help = "Include commit count and contributor history stats (opt-in, expensive on large repos)"
+    )]
+    pub history: bool,
+
+    #[arg(
+        long,
+        global = true,
+        help = "Enable all opt-in VCS checks (--dirty --untracked --history)"
+    )]
+    pub full: bool,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
+#[command(defer = true)]
 pub enum Commands {
     Info,
     Health,

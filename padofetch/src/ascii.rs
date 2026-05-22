@@ -94,22 +94,40 @@ pub fn logo_for_project_type(pt: &ProjectType) -> &'static AsciiLogo {
     .unwrap_or(PADO_FALLBACK)
 }
 
-pub(crate) fn is_non_code_format(lang_name: &str) -> bool {
+pub(crate) fn is_non_code_language(kind: tokei::LanguageType) -> bool {
+    use tokei::LanguageType as L;
     matches!(
-        lang_name.to_ascii_lowercase().as_str(),
-        "json"
-            | "yaml"
-            | "toml"
-            | "markdown"
-            | "plain text"
-            | "text"
-            | "xml"
-            | "xsl"
-            | "svg"
-            | "html"
-            | "css"
-            | "sass"
+        kind,
+        L::Json
+            | L::Yaml
+            | L::Toml
+            | L::Markdown
+            | L::Text
+            | L::Djot
+            | L::Xml
+            | L::XSL
+            | L::Svg
+            | L::Html
+            | L::Css
+            | L::Sass
     )
+}
+
+/// Maps a `tokei::LanguageType` directly to an ASCII logo without a parallel string taxonomy.
+pub fn logo_for_language_type(kind: tokei::LanguageType) -> Option<&'static AsciiLogo> {
+    use tokei::LanguageType as L;
+    let exact = match kind {
+        L::CHeader => "C",
+        L::CppHeader => "Cpp",
+        L::Jsx => "JavaScript",
+        L::Tsx => "TypeScript",
+        L::Elisp => "Elisp",
+        L::VimScript => "VimScript",
+        L::ClojureScript => "Clojure",
+        L::Jupyter => "Jupyter",
+        _ => kind.name(),
+    };
+    find_logo_by_exact_name(exact).or_else(|| lookup_logo(kind.name()))
 }
 
 /// Selects the best ASCII logo using explicit override, dominant `tokei` language, or project markers.
@@ -123,8 +141,8 @@ pub fn select_logo(
     }
 
     for lang in languages {
-        if !is_non_code_format(&lang.name)
-            && let Some(logo) = lookup_logo(&lang.name)
+        if !is_non_code_language(lang.kind)
+            && let Some(logo) = logo_for_language_type(lang.kind)
         {
             return logo;
         }
@@ -142,7 +160,7 @@ pub fn select_logo(
     }
 
     for lang in languages {
-        if let Some(logo) = lookup_logo(&lang.name) {
+        if let Some(logo) = logo_for_language_type(lang.kind) {
             return logo;
         }
     }
@@ -273,6 +291,7 @@ mod tests {
         ProjectType::Dotnet,
         ProjectType::Haskell,
         ProjectType::OCaml,
+        ProjectType::OCamlDune,
         ProjectType::Zig,
         ProjectType::Terraform,
         ProjectType::Lua,
@@ -290,7 +309,6 @@ mod tests {
         ProjectType::Julia,
         ProjectType::Crystal,
         ProjectType::R,
-        ProjectType::OCamlDune,
         ProjectType::Rails,
         ProjectType::Debian,
         ProjectType::Emacs,

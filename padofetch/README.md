@@ -2,7 +2,7 @@
 
 Project information and statistics tool. Like `neofetch` but for your projects.
 
-Part of the pado ecosystem - companion to `pd` for detailed project insights.
+Part of the pado ecosystem - companion to `pado` for detailed project insights.
 
 ## Installation
 
