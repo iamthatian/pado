@@ -1,0 +1,104 @@
+*pado.txt*  Neovim-idiomatic project navigator & workflow plugin
+
+==============================================================================
+CONTENTS                                                       *pado-contents*
+
+    1. Introduction ........................... |pado-intro|
+    2. Setup & Configuration .................. |pado-config|
+    3. Commands ............................... |pado-commands|
+    4. Keymaps (<Plug>) ....................... |pado-keymaps|
+    5. Lua API ................................ |pado-api|
+    6. Events ................................. |pado-events|
+
+==============================================================================
+1. INTRODUCTION                                                   *pado-intro*
+
+pado.nvim brings Projectile-style project workflows to Neovim using modern
+Neovim primitives (`vim.system`, `vim.fs.root`, `vim.ui.select`, `tcd`) and
+shares its frecency database with the `pado` CLI.
+
+==============================================================================
+2. SETUP & CONFIGURATION                                         *pado-config*
+
+Call `require("pado").setup(opts)` with any overrides: >lua
+
+    require("pado").setup({
+      bin = "pado",
+      padofetch_bin = "padofetch",
+      picker = "auto",        -- "auto"|"fzf-lua"|"snacks"|"telescope"|"mini.pick"|"select"
+      cd_scope = "tab",       -- "tab"|"global"|"window"|"none"
+      auto_cd = false,        -- auto-cd on BufEnter
+      auto_track = true,      -- record project visits in pado frecency DB
+      workspace = false,      -- resolve enclosing workspace/monorepo root
+      on_switch = "files",    -- "files"|"oil"|"netrw"|"none"|fun(project)
+      runner = {
+        mode = "split",       -- "split"|"float"|"quickfix"
+        split = "botright 15split",
+        close_on_success = false,
+        focus = true,
+      },
+      keymaps = false,        -- true or { prefix = "<leader>p" }
+      notify = true,
+    })
+<
+==============================================================================
+3. COMMANDS                                                    *pado-commands*
+
+                                                                       *:Pado*
+:Pado [subcommand] [args]
+
+Subcommands (with full tab completion):
+  switch [--starred|--recent]   Switch project via picker (default)
+  starred                       Switch among starred projects
+  recent                        Switch among recently accessed projects
+  files [pattern]               Find files in the current project
+  grep                          Live grep in the current project
+  buffers                       Switch among buffers in the current project
+  kill-buffers[!]               Close buffers in the current project
+  related [edit|split|vsplit]   Jump between implementation and test/header
+  build [args...]               Run `pado build` in project root
+  test [args...]                Run `pado test` in project root
+  run [args...]                 Run `pado run` in project root
+  exec [name]                   Run a `.pado.toml` command (picker if omitted)
+  add [path]                    Add/bump project in pado database
+  remove [path]                 Remove project from pado database
+  star [path]                   Toggle star on project
+  unstar [path]                 Unstar project
+  discover [dir] [depth]        Discover projects recursively
+  cleanup                       Remove non-existent projects from database
+  info                          Floating project overview (+ padofetch)
+  root                          Print detected project root
+  cd [tab|global|window]        Change directory to project root
+
+==============================================================================
+4. KEYMAPS                                                      *pado-keymaps*
+
+No keymaps are forced unless `keymaps = true` (or `{ prefix = "<leader>p" }`).
+You may bind any `<Plug>` mapping directly:
+
+  <Plug>(PadoSwitch)            <Plug>(PadoStarred)
+  <Plug>(PadoRecent)            <Plug>(PadoFiles)
+  <Plug>(PadoGrep)              <Plug>(PadoBuffers)
+  <Plug>(PadoKillBuffers)       <Plug>(PadoRelated)
+  <Plug>(PadoBuild)             <Plug>(PadoTest)
+  <Plug>(PadoRun)               <Plug>(PadoExec)
+  <Plug>(PadoStar)              <Plug>(PadoInfo)
+
+==============================================================================
+5. LUA API                                                          *pado-api*
+
+`require("pado")` exposes:
+  `setup(opts)`, `switch(opts)`, `starred(opts)`, `recent(opts)`,
+  `files(opts)`, `grep(opts)`, `buffers(opts)`, `kill_buffers(opts)`,
+  `related(opts)`, `build(args, opts)`, `test(args, opts)`, `run(args, opts)`,
+  `exec(name, opts)`, `add(path)`, `remove(path)`, `star(path, unstar)`,
+  `discover(dir, depth)`, `cleanup()`, `info(root)`, `root(buf_or_path, opts)`,
+  `cd(scope)`, `statusline()`.
+
+==============================================================================
+6. EVENTS                                                        *pado-events*
+
+  `User PadoProjectSwitched`    Fired after switching projects (`ev.data` = project)
+  `User PadoProjectDetected`    Fired on `BufEnter` when a project root is detected
+
+vim:tw=78:ts=8:ft=help:norl:
