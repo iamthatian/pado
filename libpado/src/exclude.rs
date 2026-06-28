@@ -15,18 +15,24 @@ pub const COMMON_IGNORED_DIRS: &[&str] = &[
     "__pycache__",
 ];
 
-/// Expands a leading `~` or `~/` to the current user's home directory.
-pub fn expand_tilde(pattern: &str) -> String {
+/// Expands a leading `~` or `~/` using an explicit `home` directory (no ambient lookup).
+pub fn expand_tilde_with_home(pattern: &str, home: Option<&Path>) -> String {
     if pattern == "~" {
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = home {
             return home.to_string_lossy().to_string();
         }
     } else if let Some(rest) = pattern.strip_prefix("~/")
-        && let Some(home) = dirs::home_dir()
+        && let Some(home) = home
     {
         return home.join(rest).to_string_lossy().to_string();
     }
     pattern.to_string()
+}
+
+/// Expands a leading `~` or `~/` to the current user's home directory.
+pub fn expand_tilde(pattern: &str) -> String {
+    let home = dirs::home_dir();
+    expand_tilde_with_home(pattern, home.as_deref())
 }
 
 /// Precompiled matcher for directory prefix and glob-based path exclusions.
@@ -40,7 +46,15 @@ pub struct ExcludeMatcher {
 }
 
 impl ExcludeMatcher {
+    /// Constructs a matcher using the current user's home directory for `~` expansion.
     pub fn new(patterns: &[String]) -> Self {
+        let home = dirs::home_dir();
+        Self::with_home(patterns, home.as_deref())
+    }
+
+    /// Constructs a matcher using an explicit `home` directory for `~` expansion,
+    /// avoiding ambient home-directory lookups.
+    pub fn with_home(patterns: &[String], home: Option<&Path>) -> Self {
         if patterns.is_empty() {
             return Self::default();
         }
@@ -54,7 +68,7 @@ impl ExcludeMatcher {
             if trimmed.is_empty() {
                 continue;
             }
-            let expanded = expand_tilde(trimmed);
+            let expanded = expand_tilde_with_home(trimmed, home);
             if let Ok(glob) = Glob::new(&expanded) {
                 builder.add(glob);
                 has_globs = true;
