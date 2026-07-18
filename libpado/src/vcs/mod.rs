@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 use crate::error::PadoError;
@@ -28,8 +29,9 @@ pub(crate) mod sl;
 pub(crate) mod svn;
 
 /// Version control systems with first-class detection and introspection dispatch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum Vcs {
     Git,
     Jujutsu,
@@ -98,8 +100,9 @@ const OTHER_VCS_ROOT_MARKERS: &[&str] = &[
 ///
 /// Semantics differ across VCSs (for instance, Jujutsu has a working-copy change ID and zero or
 /// more bookmarks rather than a single active branch), so each backend preserves its native model.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "vcs", rename_all = "lowercase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "vcs", rename_all = "lowercase"))]
 pub enum Revision {
     Git {
         branch: Option<String>,
@@ -185,7 +188,8 @@ impl Revision {
 }
 
 /// Low-cost VCS metadata (no commit-graph walk, no working-tree scan).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct VcsMetadata {
     pub vcs: Vcs,
     pub revision: Option<Revision>,
@@ -201,7 +205,8 @@ pub struct StatusOptions {
 }
 
 /// Explicit working-tree dirty status distinguishing tracked changes from untracked files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct DirtyStatus {
     /// Whether tracked files have staged or unstaged modifications.
     pub tracked_dirty: bool,
@@ -217,7 +222,8 @@ impl DirtyStatus {
 }
 
 /// Commit author statistics returned by opt-in history traversal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Contributor {
     pub name: String,
     pub email: String,
@@ -225,7 +231,8 @@ pub struct Contributor {
 }
 
 /// High-cost commit-graph statistics (commit count and contributor breakdown).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct HistoryStats {
     pub total_commits: usize,
     pub contributors: Vec<Contributor>,

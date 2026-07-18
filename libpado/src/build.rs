@@ -1,3 +1,4 @@
+use crate::command::CommandAction;
 use crate::project::RootEntries;
 use std::path::Path;
 
@@ -39,10 +40,21 @@ impl BuildSystem {
         Self::detect_from_entries(&entries)
     }
 
-    /// Detects the primary build system from a pre-scanned [`RootEntries`] snapshot.
+    /// Detects all build systems present at `root` in deterministic priority order.
     ///
-    /// Marker precedence is deterministic and independent of filesystem iteration order.
-    pub fn detect_from_entries(entries: &RootEntries) -> Self {
+    /// Returns an empty vector if no known build system markers are found.
+    pub fn detect_all(root: &Path) -> Vec<Self> {
+        let Ok(entries) = RootEntries::scan(root) else {
+            return Vec::new();
+        };
+        Self::detect_all_from_entries(&entries)
+    }
+
+    /// Detects all build systems present in a pre-scanned [`RootEntries`] snapshot in
+    /// deterministic priority order.
+    ///
+    /// The first element (if any) is guaranteed to equal [`BuildSystem::detect_from_entries`].
+    pub fn detect_all_from_entries(entries: &RootEntries) -> Vec<Self> {
         use BuildSystem::*;
 
         // NOTE: Precedence order is intentional and preserved across refactors.
@@ -65,14 +77,16 @@ impl BuildSystem {
             (Make, &["Makefile", "makefile"]),
         ];
 
+        let mut detected = Vec::new();
+
         for &(system, files) in FIXED {
             if files.iter().any(|f| entries.contains(f)) {
-                return system;
+                detected.push(system);
             }
         }
 
         if entries.contains("package.json") {
-            return if entries.contains("bun.lockb") {
+            let node_bs = if entries.contains("bun.lockb") {
                 Bun
             } else if entries.contains("pnpm-lock.yaml") {
                 Pnpm
@@ -81,27 +95,38 @@ impl BuildSystem {
             } else {
                 Npm
             };
+            detected.push(node_bs);
         }
 
         if entries.has_any_extension(&[".csproj", ".fsproj", ".sln"])
             || entries.contains("global.json")
         {
-            return Dotnet;
+            detected.push(Dotnet);
         }
 
         if entries.has_extension(".cabal") {
-            return Cabal;
+            detected.push(Cabal);
         }
 
         if entries.has_extension(".tf") || entries.contains(".terraform") {
-            return Terraform;
+            detected.push(Terraform);
         }
 
         if entries.has_extension(".rockspec") {
-            return Luarocks;
+            detected.push(Luarocks);
         }
 
-        Unknown
+        detected
+    }
+
+    /// Detects the primary build system from a pre-scanned [`RootEntries`] snapshot.
+    ///
+    /// Marker precedence is deterministic and independent of filesystem iteration order.
+    pub fn detect_from_entries(entries: &RootEntries) -> Self {
+        Self::detect_all_from_entries(entries)
+            .into_iter()
+            .next()
+            .unwrap_or(BuildSystem::Unknown)
     }
 
     pub fn as_str(&self) -> &'static str {
@@ -218,6 +243,92 @@ impl BuildSystem {
             | BuildSystem::CMake
             | BuildSystem::Luarocks
             | BuildSystem::Unknown => None,
+        }
+    }
+
+    /// Returns the direct `(program, args)` invocation for a built-in [`CommandAction`].
+    pub fn direct_command(&self, action: &CommandAction) -> Option<(&'static str, &'static [&'static str])> {
+        match action {
+            CommandAction::Build => match self {
+                BuildSystem::Cargo => Some(("cargo", &["build"])),
+                BuildSystem::Npm => Some(("npm", &["run", "build"])),
+                BuildSystem::Yarn => Some(("yarn", &["build"])),
+                BuildSystem::Pnpm => Some(("pnpm", &["build"])),
+                BuildSystem::Bun => Some(("bun", &["build"])),
+                BuildSystem::Make => Some(("make", &[])),
+                BuildSystem::CMake => Some(("cmake", &["--build", "build"])),
+                BuildSystem::Maven => Some(("mvn", &["compile"])),
+                BuildSystem::Gradle => Some(("gradle", &["build"])),
+                BuildSystem::Poetry => Some(("poetry", &["build"])),
+                BuildSystem::Uv => Some(("uv", &["build"])),
+                BuildSystem::Go => Some(("go", &["build"])),
+                BuildSystem::Mix => Some(("mix", &["compile"])),
+                BuildSystem::Sbt => Some(("sbt", &["compile"])),
+                BuildSystem::Swift => Some(("swift", &["build"])),
+                BuildSystem::Dotnet => Some(("dotnet", &["build"])),
+                BuildSystem::Stack => Some(("stack", &["build"])),
+                BuildSystem::Cabal => Some(("cabal", &["build"])),
+                BuildSystem::Dune => Some(("dune", &["build"])),
+                BuildSystem::Zig => Some(("zig", &["build"])),
+                BuildSystem::Terraform => Some(("terraform", &["plan"])),
+                BuildSystem::Nix => Some(("nix", &["build"])),
+                BuildSystem::Pip | BuildSystem::Luarocks | BuildSystem::Unknown => None,
+            },
+            CommandAction::Test => match self {
+                BuildSystem::Cargo => Some(("cargo", &["test"])),
+                BuildSystem::Npm => Some(("npm", &["test"])),
+                BuildSystem::Yarn => Some(("yarn", &["test"])),
+                BuildSystem::Pnpm => Some(("pnpm", &["test"])),
+                BuildSystem::Bun => Some(("bun", &["test"])),
+                BuildSystem::Make => Some(("make", &["test"])),
+                BuildSystem::CMake => Some(("ctest", &[])),
+                BuildSystem::Maven => Some(("mvn", &["test"])),
+                BuildSystem::Gradle => Some(("gradle", &["test"])),
+                BuildSystem::Poetry => Some(("poetry", &["run", "pytest"])),
+                BuildSystem::Uv => Some(("uv", &["run", "pytest"])),
+                BuildSystem::Pip => Some(("pytest", &[])),
+                BuildSystem::Go => Some(("go", &["test", "./..."])),
+                BuildSystem::Mix => Some(("mix", &["test"])),
+                BuildSystem::Sbt => Some(("sbt", &["test"])),
+                BuildSystem::Swift => Some(("swift", &["test"])),
+                BuildSystem::Dotnet => Some(("dotnet", &["test"])),
+                BuildSystem::Stack => Some(("stack", &["test"])),
+                BuildSystem::Cabal => Some(("cabal", &["test"])),
+                BuildSystem::Dune => Some(("dune", &["runtest"])),
+                BuildSystem::Zig => Some(("zig", &["build", "test"])),
+                BuildSystem::Terraform => Some(("terraform", &["validate"])),
+                BuildSystem::Nix => Some(("nix", &["flake", "check"])),
+                BuildSystem::Luarocks | BuildSystem::Unknown => None,
+            },
+            CommandAction::Run => match self {
+                BuildSystem::Cargo => Some(("cargo", &["run"])),
+                BuildSystem::Npm => Some(("npm", &["start"])),
+                BuildSystem::Yarn => Some(("yarn", &["start"])),
+                BuildSystem::Pnpm => Some(("pnpm", &["start"])),
+                BuildSystem::Bun => Some(("bun", &["start"])),
+                BuildSystem::Go => Some(("go", &["run", "."])),
+                BuildSystem::Poetry => Some(("poetry", &["run", "python"])),
+                BuildSystem::Uv => Some(("uv", &["run", "python"])),
+                BuildSystem::Pip => Some(("python", &[])),
+                BuildSystem::Maven => Some(("mvn", &["exec:java"])),
+                BuildSystem::Gradle => Some(("gradle", &["run"])),
+                BuildSystem::Mix => Some(("mix", &["run"])),
+                BuildSystem::Sbt => Some(("sbt", &["run"])),
+                BuildSystem::Swift => Some(("swift", &["run"])),
+                BuildSystem::Dotnet => Some(("dotnet", &["run"])),
+                BuildSystem::Stack => Some(("stack", &["run"])),
+                BuildSystem::Cabal => Some(("cabal", &["run"])),
+                BuildSystem::Dune => Some(("dune", &["exec"])),
+                BuildSystem::Zig => Some(("zig", &["build", "run"])),
+                BuildSystem::Terraform => Some(("terraform", &["apply"])),
+                BuildSystem::Nix => Some(("nix", &["run"])),
+                BuildSystem::Make
+                | BuildSystem::CMake
+                | BuildSystem::Luarocks
+                | BuildSystem::Unknown => None,
+            },
+            CommandAction::Outdated => self.outdated_command(),
+            CommandAction::Custom(_) => None,
         }
     }
 

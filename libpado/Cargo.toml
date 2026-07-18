@@ -12,22 +12,34 @@ categories = ["command-line-utilities", "development-tools"]
 
 [features]
 default = []
+serde = ["dep:serde"]
+config = ["serde", "dep:toml"]
+registry = ["dep:chrono"]
+persistence-json = ["registry", "serde", "dep:serde_json", "dep:tempfile"]
 vcs-git = ["dep:gix"]
+full = ["config", "registry", "persistence-json", "vcs-git"]
 
 [dependencies]
 phf.workspace = true
 thiserror.workspace = true
 ignore.workspace = true
 globset.workspace = true
-serde.workspace = true
-toml.workspace = true
 dirs.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 gix = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
 criterion.workspace = true
 proptest.workspace = true
+
+[[example]]
+name = "embedder_workflow"
+required-features = ["config", "registry"]
 
 [[bench]]
 name = "benchmarks"

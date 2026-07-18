@@ -35,24 +35,46 @@
 //! ```
 
 pub mod build;
+pub mod command;
+#[cfg(feature = "config")]
 pub mod config;
 pub mod error;
 pub mod exclude;
+pub mod index;
 pub mod project;
+#[cfg(feature = "registry")]
+pub mod registry;
 pub mod vcs;
 
 pub use build::BuildSystem;
+#[cfg(feature = "config")]
+pub use command::{resolve_command, resolve_command_with_config};
+pub use command::{
+    CommandAction, CommandOrigin, CommandSpec, Invocation, resolve_builtin_command,
+    resolve_builtin_command_for,
+};
+#[cfg(feature = "config")]
 pub use config::ProjectConfig;
 pub use error::PadoError;
-pub use exclude::{COMMON_IGNORED_DIRS, ExcludeMatcher, expand_tilde, is_excluded};
+pub use exclude::{
+    COMMON_IGNORED_DIRS, ExcludeMatcher, expand_tilde, expand_tilde_with_home, is_excluded,
+};
+pub use index::list_project_files;
 pub use project::{
-    DISCOVERY_IGNORED_DIRS, PROJECT_EXTENSIONS, PROJECT_FILES, PROJECT_SUBPATHS, ProjectInfo,
-    ProjectType, RootEntries, WorkspaceKind, contains_project_file,
-    contains_project_file_with_markers, detect_monorepo, detect_project_type, detect_project_types,
-    detect_project_types_from_entries, detect_workspace_kind, detect_workspace_kind_from_entries,
-    discover_projects, discover_projects_with_markers, find_project_root,
+    ProjectInfo, ProjectType, RootEntries, WorkspaceKind, contains_project_file,
+    contains_project_file_with_markers, default_project_markers, detect_monorepo,
+    detect_project_type, detect_project_types, detect_project_types_from_entries,
+    detect_workspace_kind, detect_workspace_kind_from_entries, discover_projects,
+    discover_projects_with_markers, discover_subprojects, find_project_root,
     find_project_root_with_markers, find_workspace_root, find_workspace_root_with_markers,
     get_project_info, inspect_project, inspect_project_root, inspect_project_root_with_entries,
-    is_project_root, is_project_root_with_markers, list_project_files,
+    is_project_root, is_project_root_with_markers,
+};
+#[cfg(feature = "persistence-json")]
+pub use registry::JsonProjectStore;
+#[cfg(feature = "registry")]
+pub use registry::{
+    InMemoryProjectStore, ProjectId, ProjectMetadata, ProjectRegistry, ProjectStore, QueryMatch,
+    QueryOptions, SortOrder, TrackedProject, query_projects,
 };
 pub use vcs::{Contributor, DirtyStatus, HistoryStats, Revision, StatusOptions, Vcs, VcsMetadata};
