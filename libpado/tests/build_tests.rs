@@ -282,3 +282,113 @@ fn test_build_system_ignores_broken_symlink_marker() {
     .unwrap();
     assert_eq!(BuildSystem::detect(tmp.path()), BuildSystem::Unknown);
 }
+
+#[test]
+fn test_detect_all_mixed_build_systems_preserves_priority() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("Cargo.toml"), "").unwrap();
+    fs::write(tmp.path().join("Makefile"), "").unwrap();
+    fs::write(tmp.path().join("package.json"), "{}").unwrap();
+    fs::write(tmp.path().join("pnpm-lock.yaml"), "").unwrap();
+    fs::write(tmp.path().join("pyproject.toml"), "").unwrap();
+
+    let all = BuildSystem::detect_all(tmp.path());
+    assert_eq!(
+        all,
+        vec![
+            BuildSystem::Cargo,
+            BuildSystem::Poetry,
+            BuildSystem::Make,
+            BuildSystem::Pnpm,
+        ]
+    );
+    assert_eq!(BuildSystem::detect(tmp.path()), all[0]);
+}
+
+#[test]
+fn test_resolve_builtin_command_direct_and_arg_preservation() {
+    use std::ffi::OsString;
+
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("Cargo.toml"), "").unwrap();
+
+    let extra = vec![
+        OsString::from("--"),
+        OsString::from("test with spaces"),
+        OsString::from("$NOT_EXPANDED;rm -rf /"),
+    ];
+    let spec = resolve_builtin_command(tmp.path(), CommandAction::Test)
+        .unwrap()
+        .with_extra_args(&extra);
+
+    assert_eq!(spec.cwd, tmp.path());
+    assert_eq!(spec.action, CommandAction::Test);
+    assert_eq!(spec.build_system, Some(BuildSystem::Cargo));
+    assert_eq!(spec.origin, CommandOrigin::Builtin(BuildSystem::Cargo));
+    assert_eq!(
+        spec.invocation,
+        Invocation::Direct {
+            program: OsString::from("cargo"),
+            args: vec![
+                OsString::from("test"),
+                OsString::from("--"),
+                OsString::from("test with spaces"),
+                OsString::from("$NOT_EXPANDED;rm -rf /"),
+            ],
+        }
+    );
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn test_resolve_command_config_override_provenance_and_malformed_error() {
+    use std::ffi::OsString;
+
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("Cargo.toml"), "").unwrap();
+    let cfg_path = tmp.path().join(".pado.toml");
+    fs::write(
+        &cfg_path,
+        "[commands]\nbuild = \"echo custom && true\"\nlint = \"cargo clippy\"\n",
+    )
+    .unwrap();
+
+    let extra = vec![OsString::from("arg with space")];
+    let build_spec = resolve_command(tmp.path(), CommandAction::Build, &extra)
+        .unwrap()
+        .unwrap();
+    assert_eq!(build_spec.origin, CommandOrigin::ProjectConfig(cfg_path.clone()));
+    assert_eq!(build_spec.build_system, None);
+    assert_eq!(
+        build_spec.invocation,
+        Invocation::Shell {
+            script: "echo custom && true 'arg with space'".to_string(),
+        }
+    );
+
+    // Unconfigured action falls back to Builtin Direct.
+    let test_spec = resolve_command(tmp.path(), CommandAction::Test, &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(test_spec.origin, CommandOrigin::Builtin(BuildSystem::Cargo));
+    assert!(matches!(test_spec.invocation, Invocation::Direct { .. }));
+
+    // Custom action resolves from .pado.toml.
+    let lint_spec = resolve_command(tmp.path(), CommandAction::Custom("lint".into()), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(lint_spec.origin, CommandOrigin::ProjectConfig(cfg_path.clone()));
+    assert_eq!(
+        lint_spec.invocation,
+        Invocation::Shell {
+            script: "cargo clippy".to_string(),
+        }
+    );
+
+    // Malformed .pado.toml surfaces ConfigParse error.
+    fs::write(&cfg_path, "[commands\nbroken = ").unwrap();
+    assert!(matches!(
+        resolve_command(tmp.path(), CommandAction::Build, &[]),
+        Err(PadoError::ConfigParse(_))
+    ));
+}

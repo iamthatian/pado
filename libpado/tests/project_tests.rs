@@ -612,25 +612,28 @@ fn test_exclude_matcher_and_project_config_shared() {
     assert_eq!(expand_tilde("/plain/path"), "/plain/path");
 
     // ProjectConfig strict parse policy
-    let proj = tmp.path().join("proj");
-    fs::create_dir(&proj).unwrap();
-    assert!(ProjectConfig::load(&proj).unwrap().is_none());
+    #[cfg(feature = "config")]
+    {
+        let proj = tmp.path().join("proj");
+        fs::create_dir(&proj).unwrap();
+        assert!(ProjectConfig::load(&proj).unwrap().is_none());
 
-    fs::write(
-        proj.join(".pado.toml"),
-        "language = \"rust\"\nworkspace = true\n[commands]\ncheck = \"cargo check\"\n",
-    )
-    .unwrap();
-    let cfg = ProjectConfig::load(&proj).unwrap().unwrap();
-    assert_eq!(cfg.language.as_deref(), Some("rust"));
-    assert_eq!(cfg.workspace, Some(true));
-    assert_eq!(cfg.get_command("check"), Some("cargo check"));
+        fs::write(
+            proj.join(".pado.toml"),
+            "language = \"rust\"\nworkspace = true\n[commands]\ncheck = \"cargo check\"\n",
+        )
+        .unwrap();
+        let cfg = ProjectConfig::load(&proj).unwrap().unwrap();
+        assert_eq!(cfg.language.as_deref(), Some("rust"));
+        assert_eq!(cfg.workspace, Some(true));
+        assert_eq!(cfg.get_command("check"), Some("cargo check"));
 
-    fs::write(proj.join(".pado.toml"), "not valid = [toml").unwrap();
-    assert!(matches!(
-        ProjectConfig::load(&proj),
-        Err(PadoError::ConfigParse(_))
-    ));
+        fs::write(proj.join(".pado.toml"), "not valid = [toml").unwrap();
+        assert!(matches!(
+            ProjectConfig::load(&proj),
+            Err(PadoError::ConfigParse(_))
+        ));
+    }
 }
 
 #[cfg(unix)]
