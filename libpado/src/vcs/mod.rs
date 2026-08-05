@@ -27,6 +27,11 @@ pub(crate) mod hg;
 pub(crate) mod jj;
 pub(crate) mod sl;
 pub(crate) mod svn;
+pub mod worktree;
+
+pub use worktree::{
+    CheckoutRole, DiscoveredWorktree, GitWorktreeInfo, discover_git_worktrees, inspect_git_worktree,
+};
 
 /// Version control systems with first-class detection and introspection dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -195,6 +200,55 @@ pub struct VcsMetadata {
     pub revision: Option<Revision>,
     pub head_timestamp: Option<i64>,
     pub remote_url: Option<String>,
+}
+
+/// Explicit tri-state representation distinguishing known values from unchecked,
+/// unsupported, or indeterminate VCS properties.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(tag = "state", content = "value", rename_all = "lowercase")
+)]
+pub enum CheckState<T> {
+    Known(T),
+    Unchecked,
+    Unsupported,
+    Unknown,
+}
+
+/// Local ahead/behind commit counts relative to a configured upstream tracking ref.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct UpstreamDivergence {
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+/// Options controlling opt-in VCS status checks for [`inspect_vcs_status`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VcsStatusOptions {
+    /// Check tracked working-tree modifications (and conflict state).
+    pub include_dirty: bool,
+    /// Also scan for untracked files (implies `include_dirty`).
+    pub include_untracked: bool,
+    /// Compute local ahead/behind divergence against configured upstream ref (never touches network).
+    pub include_upstream: bool,
+}
+
+/// Unified, checkout-aware structured VCS status report suitable for editors and status tables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct VcsStatusReport {
+    pub vcs: Vcs,
+    pub root: PathBuf,
+    pub checkout_role: Option<CheckoutRole>,
+    pub worktree_name: Option<String>,
+    pub revision: Option<Revision>,
+    pub tracked_dirty: CheckState<bool>,
+    pub has_untracked: CheckState<bool>,
+    pub has_conflicts: CheckState<bool>,
+    pub upstream: CheckState<UpstreamDivergence>,
 }
 
 /// Controls how expensive working-tree status inspection is allowed to be.
@@ -387,4 +441,150 @@ pub fn inspect_history_for(root: &Path, vcs: Vcs) -> Result<Option<HistoryStats>
         Vcs::Fossil => fossil::inspect_history(root),
         Vcs::Subversion => svn::inspect_history(root),
     }
+}
+
+/// Performs unified, checkout-aware VCS status inspection with explicit opt-in checks.
+pub fn inspect_vcs_status(
+    path: &Path,
+    opts: VcsStatusOptions,
+) -> Result<Option<VcsStatusReport>, PadoError> {
+    let Some((root, vcs)) = find_vcs_root(path) else {
+        return Ok(None);
+    };
+    inspect_vcs_status_for(&root, vcs, opts)
+}
+
+/// Performs unified, checkout-aware VCS status inspection for a known `(root, vcs)` pair.
+pub fn inspect_vcs_status_for(
+    root: &Path,
+    vcs: Vcs,
+    opts: VcsStatusOptions,
+) -> Result<Option<VcsStatusReport>, PadoError> {
+    let metadata = inspect_metadata_for(root, vcs)?;
+    let revision = metadata.and_then(|m| m.revision);
+
+    let (checkout_role, worktree_name) = if vcs == Vcs::Git {
+        match inspect_git_worktree(root) {
+            Some(wt) => (Some(wt.role), wt.worktree_name),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+
+    let check_dirty = opts.include_dirty || opts.include_untracked;
+    let (tracked_dirty, has_untracked) = if check_dirty {
+        match inspect_status_for(
+            root,
+            vcs,
+            StatusOptions {
+                include_untracked: opts.include_untracked,
+            },
+        )? {
+            Some(status) => (
+                CheckState::Known(status.tracked_dirty),
+                match status.has_untracked {
+                    Some(v) => CheckState::Known(v),
+                    None if opts.include_untracked => CheckState::Unsupported,
+                    None => CheckState::Unchecked,
+                },
+            ),
+            None => (CheckState::Unsupported, CheckState::Unsupported),
+        }
+    } else {
+        (CheckState::Unchecked, CheckState::Unchecked)
+    };
+
+    let has_conflicts = if check_dirty {
+        inspect_conflicts_for(root, vcs)
+    } else {
+        CheckState::Unchecked
+    };
+
+    let upstream = if opts.include_upstream {
+        inspect_upstream_for(root, vcs)
+    } else {
+        CheckState::Unchecked
+    };
+
+    Ok(Some(VcsStatusReport {
+        vcs,
+        root: root.to_path_buf(),
+        checkout_role,
+        worktree_name,
+        revision,
+        tracked_dirty,
+        has_untracked,
+        has_conflicts,
+        upstream,
+    }))
+}
+
+fn inspect_conflicts_for(root: &Path, vcs: Vcs) -> CheckState<bool> {
+    match vcs {
+        Vcs::Git => {
+            let Some(git_dir) = resolve_git_dir(root) else {
+                return CheckState::Unknown;
+            };
+            let in_conflict_op = git_dir.join("MERGE_HEAD").exists()
+                || git_dir.join("CHERRY_PICK_HEAD").exists()
+                || git_dir.join("REVERT_HEAD").exists()
+                || git_dir.join("rebase-merge").exists()
+                || git_dir.join("rebase-apply").exists();
+            CheckState::Known(in_conflict_op)
+        }
+        Vcs::Jujutsu => {
+            match command::run_command_stdout(
+                "jj",
+                &["log", "-r", "@", "--no-graph", "-T", "if(conflict, \"1\", \"0\")"],
+                root,
+            ) {
+                Some(out) => CheckState::Known(out.trim() == "1"),
+                None => CheckState::Unknown,
+            }
+        }
+        _ => CheckState::Unsupported,
+    }
+}
+
+fn inspect_upstream_for(root: &Path, vcs: Vcs) -> CheckState<UpstreamDivergence> {
+    match vcs {
+        Vcs::Git => {
+            match command::run_command_stdout(
+                "git",
+                &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
+                root,
+            ) {
+                Some(out) => {
+                    let mut parts = out.split_whitespace();
+                    if let (Some(a), Some(b)) = (parts.next(), parts.next())
+                        && let (Ok(ahead), Ok(behind)) = (a.parse::<usize>(), b.parse::<usize>())
+                    {
+                        return CheckState::Known(UpstreamDivergence { ahead, behind });
+                    }
+                    CheckState::Unknown
+                }
+                None => CheckState::Unknown,
+            }
+        }
+        _ => CheckState::Unsupported,
+    }
+}
+
+fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
+    let dot_git = root.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    if dot_git.is_file() {
+        let contents = std::fs::read_to_string(&dot_git).ok()?;
+        let rest = contents.lines().next()?.trim().strip_prefix("gitdir:")?.trim();
+        let p = Path::new(rest);
+        return Some(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            root.join(p)
+        });
+    }
+    None
 }
