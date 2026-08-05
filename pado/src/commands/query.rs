@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
-use pado::{GlobalConfig, QueryOptions, load_project_list, query_projects, save_project_list};
+use pado::{GlobalConfig, QueryOptions, load_project_list, query_projects};
 use std::path::PathBuf;
 
 use super::common::{FzfOptions, FzfOutcome, SilentExit, run_fzf_capture};
@@ -17,7 +17,7 @@ pub struct QueryCliArgs {
 
 pub fn run_query(args: QueryCliArgs) -> Result<()> {
     let config = GlobalConfig::load().unwrap_or_default();
-    let mut list = load_project_list().context("failed to load project list")?;
+    let list = load_project_list().context("failed to load project list")?;
 
     let opts = QueryOptions {
         keywords: args.keywords.clone(),
@@ -68,8 +68,17 @@ pub fn run_query(args: QueryCliArgs) -> Result<()> {
             .map(|s| PathBuf::from(s.trim()))
             .context("failed to parse fzf selection")?;
 
-        let _ = list.add_or_bump(selected_path.clone(), 1.0, config.effective_max_age());
-        let _ = save_project_list(&list);
+        if let Ok(canon) = selected_path.canonicalize()
+            && let Ok(store) = pado::default_project_store()
+        {
+            let meta = libpado::ProjectMetadata::inspect(canon);
+            let max_age = config.effective_max_age();
+            let now = Utc::now();
+            let _ = libpado::ProjectStore::update(&store, |registry| {
+                registry.record_access(meta, 1.0, max_age, now);
+                Ok(())
+            });
+        }
 
         println!("{}", selected_path.display());
         return Ok(());

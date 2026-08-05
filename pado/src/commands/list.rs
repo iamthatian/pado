@@ -241,7 +241,7 @@ pub fn run_stats() -> Result<()> {
 
 pub fn run_switch(recent: bool, starred: bool, print_only: bool) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let mut list = pado::load_project_list().context("failed to load project list")?;
+    let list = pado::load_project_list().context("failed to load project list")?;
 
     let projects = if starred {
         list.get_starred_projects()
@@ -296,8 +296,17 @@ pub fn run_switch(recent: bool, starred: bool, print_only: bool) -> Result<()> {
             if let Some(path) = selected.first().and_then(|s| s.split('\t').nth(2)) {
                 let path = path.trim();
                 let selected_path = PathBuf::from(path);
-                let _ = list.add_or_bump(selected_path, 1.0, config.effective_max_age());
-                let _ = pado::save_project_list(&list);
+                if let Ok(canon) = selected_path.canonicalize()
+                    && let Ok(store) = pado::default_project_store()
+                {
+                    let meta = libpado::ProjectMetadata::inspect(canon);
+                    let max_age = config.effective_max_age();
+                    let now = Utc::now();
+                    let _ = libpado::ProjectStore::update(&store, |registry| {
+                        registry.record_access(meta, 1.0, max_age, now);
+                        Ok(())
+                    });
+                }
 
                 if print_only {
                     println!("{}", path);

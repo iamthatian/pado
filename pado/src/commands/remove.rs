@@ -5,18 +5,30 @@ use std::path::PathBuf;
 use super::common::{FzfOptions, FzfOutcome, SilentExit, run_fzf_capture};
 
 pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
-    let mut list = pado::load_project_list().context("failed to load project list")?;
+    let store = pado::default_project_store().context("failed to resolve project store")?;
 
     if let Some(p) = path {
-        if list.remove_project(&p) {
-            pado::save_project_list(&list).context("failed to save project list")?;
+        let canon = p.canonicalize().ok();
+        let removed = libpado::ProjectStore::update(&store, |registry| {
+            let removed = canon
+                .as_deref()
+                .and_then(|c| registry.remove(c))
+                .or_else(|| registry.remove(&p))
+                .is_some();
+            Ok(removed)
+        })
+        .context("failed to update project list")?;
+
+        if removed {
             println!("Removed project: {}", p.display());
         } else {
             eprintln!("Project not found: {}", p.display());
             return Err(SilentExit(1).into());
         }
     } else {
-        let projects = list.get_projects();
+        let registry =
+            libpado::ProjectStore::load(&store).context("failed to load project list")?;
+        let projects = registry.sorted(libpado::SortOrder::Frecency, chrono::Utc::now());
 
         if projects.is_empty() {
             eprintln!("No projects tracked yet.");
@@ -41,21 +53,39 @@ pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
         };
 
         if let FzfOutcome::Selected(selections) = run_fzf_capture(&opts, &lines)? {
-            let mut removed = 0;
+            let selected_paths: Vec<PathBuf> = selections
+                .into_iter()
+                .filter_map(|line| {
+                    line.split('\t')
+                        .nth(2)
+                        .map(|path_str| PathBuf::from(path_str.trim()))
+                })
+                .collect();
 
-            for line in selections {
-                if let Some(path_str) = line.split('\t').nth(2) {
-                    let path = PathBuf::from(path_str.trim());
-                    if list.remove_project(&path) {
-                        println!("Removed: {}", path.display());
-                        removed += 1;
+            if !selected_paths.is_empty() {
+                let removed_paths = libpado::ProjectStore::update(&store, |registry| {
+                    let mut removed = Vec::new();
+                    for path in &selected_paths {
+                        let canon = path.canonicalize().ok();
+                        let did_remove = canon
+                            .as_deref()
+                            .and_then(|c| registry.remove(c))
+                            .or_else(|| registry.remove(path))
+                            .is_some();
+                        if did_remove {
+                            removed.push(path.clone());
+                        }
                     }
-                }
-            }
+                    Ok(removed)
+                })
+                .context("failed to update project list")?;
 
-            if removed > 0 {
-                pado::save_project_list(&list).context("failed to save project list")?;
-                println!("\nRemoved {} project(s)", removed);
+                for path in &removed_paths {
+                    println!("Removed: {}", path.display());
+                }
+                if !removed_paths.is_empty() {
+                    println!("\nRemoved {} project(s)", removed_paths.len());
+                }
             }
         }
     }
@@ -64,9 +94,10 @@ pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
 
 pub fn run_clear(yes: bool) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let mut list = pado::load_project_list().context("failed to load project list")?;
+    let store = pado::default_project_store().context("failed to resolve project store")?;
+    let initial = libpado::ProjectStore::load(&store).context("failed to load project list")?;
 
-    let count = list.projects.len();
+    let count = initial.len();
     if count == 0 {
         println!("Cleared 0 projects");
         return Ok(());
@@ -84,24 +115,28 @@ pub fn run_clear(yes: bool) -> Result<()> {
         }
     }
 
-    list.clear();
+    let cleared = libpado::ProjectStore::update(&store, |registry| {
+        let n = registry.len();
+        registry.clear();
+        Ok(n)
+    })
+    .context("failed to update project list")?;
 
-    pado::save_project_list(&list).context("failed to save project list")?;
-
-    println!("Cleared {} projects", count);
+    println!("Cleared {} projects", cleared);
     Ok(())
 }
 
 pub fn run_cleanup() -> Result<()> {
-    let mut list = pado::load_project_list().context("failed to load project list")?;
+    let store = pado::default_project_store().context("failed to resolve project store")?;
 
-    let before = list.projects.len();
-    list.cleanup();
-    let after = list.projects.len();
+    let removed = libpado::ProjectStore::update(&store, |registry| {
+        let before = registry.len();
+        registry.retain(|_, project| project.path.exists());
+        Ok(before - registry.len())
+    })
+    .context("failed to update project list")?;
 
-    pado::save_project_list(&list).context("failed to save project list")?;
-
-    println!("Removed {} missing projects", before - after);
+    println!("Removed {} missing projects", removed);
     Ok(())
 }
 
@@ -119,9 +154,7 @@ pub fn run_discover(path: PathBuf, depth: usize) -> Result<()> {
         libpado::discover_projects_with_markers(&path, depth, &config.markers.additional)
             .context("failed to discover projects")?;
 
-    let mut list = pado::load_project_list().context("failed to load project list")?;
-
-    let mut added = 0;
+    let mut candidates = Vec::new();
     for project in projects {
         if excludes.matches_lexical(&project) {
             continue;
@@ -130,15 +163,28 @@ pub fn run_discover(path: PathBuf, depth: usize) -> Result<()> {
         if canon != project && excludes.matches_lexical(&canon) {
             continue;
         }
-        if !list.projects.contains_key(canon.to_string_lossy().as_ref()) {
-            list.add_project_canonical(canon);
-            println!("  Found: {}", project.display());
-            added += 1;
-        }
+        let meta = libpado::ProjectMetadata::inspect(canon);
+        candidates.push((project, meta));
     }
 
-    pado::save_project_list(&list).context("failed to save project list")?;
+    let store = pado::default_project_store().context("failed to resolve project store")?;
+    let now = chrono::Utc::now();
+    let added = libpado::ProjectStore::update(&store, |registry| {
+        let mut added = Vec::new();
+        for (display_path, meta) in candidates {
+            if !registry.contains(&meta.path) {
+                registry.upsert(meta, now);
+                added.push(display_path);
+            }
+        }
+        Ok(added)
+    })
+    .context("failed to update project list")?;
 
-    println!("\nDiscovered {} new projects", added);
+    for project in &added {
+        println!("  Found: {}", project.display());
+    }
+
+    println!("\nDiscovered {} new projects", added.len());
     Ok(())
 }

@@ -1,60 +1,68 @@
-use chrono::{DateTime, Utc};
-use libpado::PadoError;
-use libpado::detect_project_type;
-use serde::{Deserialize, Serialize};
+use chrono::Utc;
+use libpado::registry::store::{registry_from_json_str, registry_to_json_string};
+use libpado::{PadoError, ProjectMetadata, ProjectRegistry, ProjectStore, SortOrder};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TrackedProject {
-    pub path: PathBuf,
-    pub name: String,
-    #[serde(rename = "type")]
-    pub project_type: String,
-    pub last_accessed: DateTime<Utc>,
-    #[serde(default)]
-    pub access_count: usize,
-    #[serde(default)]
-    pub starred: bool,
-    #[serde(default)]
-    pub rank: f64,
-    #[serde(default)]
-    pub tags: Vec<String>,
-}
+pub use libpado::{JsonProjectStore, ProjectId, TrackedProject};
 
-impl TrackedProject {
-    /// Returns the stored rank, falling back to `access_count` for legacy entries.
-    pub fn effective_rank(&self) -> f64 {
-        if self.rank > 0.0 {
-            self.rank
-        } else {
-            self.access_count.max(1) as f64
-        }
-    }
-
-    /// Computes zoxide-style frecency score combining rank, recency decay, and star bonus.
-    pub fn frecency_score(&self, now: DateTime<Utc>) -> f64 {
-        let base_rank = self.effective_rank();
-        let age_secs = (now - self.last_accessed).num_seconds().max(0);
-        let recency_weight = if age_secs < 3600 {
-            4.0
-        } else if age_secs < 86400 {
-            2.0
-        } else if age_secs < 604_800 {
-            0.5
-        } else {
-            0.25
-        };
-        let star_bonus = if self.starred { 1.5 } else { 1.0 };
-        base_rank * recency_weight * star_bonus
-    }
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
+/// Compatibility wrapper around [`ProjectRegistry`] preserving the `pado` crate's
+/// legacy `ProjectList` API and `projects: HashMap<String, TrackedProject>` field.
+///
+/// New consumers should use [`libpado::ProjectRegistry`] and [`libpado::JsonProjectStore`]
+/// directly.
+#[derive(Debug, Default, Clone)]
 pub struct ProjectList {
     pub projects: HashMap<String, TrackedProject>,
+}
+
+impl Serialize for ProjectList {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Helper<'a> {
+            projects: &'a HashMap<String, TrackedProject>,
+        }
+        Helper {
+            projects: &self.projects,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProjectList {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Helper {
+            projects: HashMap<String, TrackedProject>,
+        }
+        let helper = Helper::deserialize(deserializer)?;
+        Ok(Self {
+            projects: helper.projects,
+        })
+    }
+}
+
+impl From<ProjectRegistry> for ProjectList {
+    fn from(registry: ProjectRegistry) -> Self {
+        let projects = registry
+            .values()
+            .map(|p| (p.path.to_string_lossy().to_string(), p.clone()))
+            .collect();
+        Self { projects }
+    }
+}
+
+impl From<&ProjectList> for ProjectRegistry {
+    fn from(list: &ProjectList) -> Self {
+        let mut registry = ProjectRegistry::new();
+        for project in list.projects.values() {
+            registry.insert(project.clone());
+        }
+        registry
+    }
 }
 
 pub fn normalize_key(path: &Path) -> String {
@@ -64,90 +72,26 @@ pub fn normalize_key(path: &Path) -> String {
         .to_string()
 }
 
-enum UpsertMode {
-    PreserveExisting,
-    Bump { delta: f64, max_age: f64 },
-}
-
 impl ProjectList {
     pub fn new() -> Self {
         Self::default()
     }
 
-    fn upsert_project(&mut self, path: PathBuf, mode: UpsertMode) -> Result<(), PadoError> {
-        let path = path.canonicalize().map_err(PadoError::Io)?;
-        self.upsert_project_canonical(path, mode);
-        Ok(())
-    }
-
-    fn upsert_project_canonical(&mut self, path: PathBuf, mode: UpsertMode) {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
-        let project_type = detect_project_type(&path).as_str().to_string();
-        let key = path.to_string_lossy().to_string();
-        let now = Utc::now();
-
-        match mode {
-            UpsertMode::PreserveExisting => {
-                if let Some(existing) = self.projects.get_mut(&key) {
-                    existing.path = path;
-                    existing.name = name;
-                    existing.project_type = project_type;
-                    existing.last_accessed = now;
-                    existing.rank = existing.effective_rank();
-                } else {
-                    self.projects.insert(
-                        key,
-                        TrackedProject {
-                            path,
-                            name,
-                            project_type,
-                            last_accessed: now,
-                            access_count: 1,
-                            starred: false,
-                            rank: 1.0,
-                            tags: Vec::new(),
-                        },
-                    );
-                }
-            }
-            UpsertMode::Bump { delta, max_age } => {
-                if let Some(existing) = self.projects.get_mut(&key) {
-                    existing.name = name;
-                    existing.project_type = project_type;
-                    existing.last_accessed = now;
-                    existing.access_count += 1;
-                    existing.rank = (existing.effective_rank() + delta).max(0.0);
-                } else {
-                    self.projects.insert(
-                        key,
-                        TrackedProject {
-                            path,
-                            name,
-                            project_type,
-                            last_accessed: now,
-                            access_count: 1,
-                            starred: false,
-                            rank: delta.max(1.0),
-                            tags: Vec::new(),
-                        },
-                    );
-                }
-                self.age(max_age);
-            }
-        }
+    pub fn to_registry(&self) -> ProjectRegistry {
+        ProjectRegistry::from(self)
     }
 
     pub fn add_project(&mut self, path: PathBuf) -> Result<(), PadoError> {
-        self.upsert_project(path, UpsertMode::PreserveExisting)
+        let path = path.canonicalize().map_err(PadoError::Io)?;
+        self.add_project_canonical(path);
+        Ok(())
     }
 
     /// Adds an already-canonicalized project path without re-canonicalizing.
     pub fn add_project_canonical(&mut self, canonical_path: PathBuf) {
-        self.upsert_project_canonical(canonical_path, UpsertMode::PreserveExisting);
+        let mut reg = self.to_registry();
+        reg.upsert(ProjectMetadata::inspect(canonical_path), Utc::now());
+        *self = ProjectList::from(reg);
     }
 
     /// Adds a project or bumps its rank/access count, then ages the database if over `max_age`.
@@ -157,27 +101,28 @@ impl ProjectList {
         delta: f64,
         max_age: f64,
     ) -> Result<(), PadoError> {
-        self.upsert_project(path, UpsertMode::Bump { delta, max_age })
+        let path = path.canonicalize().map_err(PadoError::Io)?;
+        self.add_or_bump_canonical(path, delta, max_age);
+        Ok(())
     }
 
     /// Adds or bumps an already-canonicalized project path without re-canonicalizing.
     pub fn add_or_bump_canonical(&mut self, canonical_path: PathBuf, delta: f64, max_age: f64) {
-        self.upsert_project_canonical(canonical_path, UpsertMode::Bump { delta, max_age });
+        let mut reg = self.to_registry();
+        reg.record_access(
+            ProjectMetadata::inspect(canonical_path),
+            delta,
+            max_age,
+            Utc::now(),
+        );
+        *self = ProjectList::from(reg);
     }
 
     /// Ages all project ranks when total rank exceeds `max_age` and prunes low-rank unstarred entries.
     pub fn age(&mut self, max_age: f64) {
-        if !max_age.is_finite() || max_age <= 0.0 {
-            return;
-        }
-        let total: f64 = self.projects.values().map(|p| p.effective_rank()).sum();
-        if total > max_age {
-            let factor = (0.9 * max_age) / total;
-            for project in self.projects.values_mut() {
-                project.rank = project.effective_rank() * factor;
-            }
-            self.projects.retain(|_, p| p.starred || p.rank >= 1.0);
-        }
+        let mut reg = self.to_registry();
+        reg.age(max_age);
+        *self = ProjectList::from(reg);
     }
 
     pub fn remove_project(&mut self, path: &Path) -> bool {
@@ -236,42 +181,28 @@ impl ProjectList {
     }
 
     pub fn get_projects_sorted_by(&self, sort_by: &str) -> Vec<&TrackedProject> {
-        let mut projects: Vec<_> = self.projects.values().collect();
-        match sort_by {
-            "access" | "frequency" => {
-                projects.sort_by(|a, b| {
-                    b.access_count
-                        .cmp(&a.access_count)
-                        .then_with(|| b.last_accessed.cmp(&a.last_accessed))
-                });
-            }
-            "name" => {
-                projects.sort_by(|a, b| a.name.cmp(&b.name));
-            }
-            "time" => {
-                projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
-            }
-            _ => {
-                let now = Utc::now();
-                projects.sort_by(|a, b| {
-                    b.frecency_score(now)
-                        .total_cmp(&a.frecency_score(now))
-                        .then_with(|| b.last_accessed.cmp(&a.last_accessed))
-                });
-            }
-        }
-        projects
+        let order = SortOrder::from_str_lossy(sort_by);
+        libpado::registry::ranking::sort_projects(self.projects.values(), order, Utc::now())
     }
 
     pub fn get_recent_projects(&self, limit: usize) -> Vec<&TrackedProject> {
         let mut projects: Vec<_> = self.projects.values().collect();
-        projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
-        projects.into_iter().take(limit).collect()
+        projects.sort_by(|a, b| {
+            b.last_accessed
+                .cmp(&a.last_accessed)
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        projects.truncate(limit);
+        projects
     }
 
     pub fn get_starred_projects(&self) -> Vec<&TrackedProject> {
         let mut projects: Vec<_> = self.projects.values().filter(|p| p.starred).collect();
-        projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
+        projects.sort_by(|a, b| {
+            b.last_accessed
+                .cmp(&a.last_accessed)
+                .then_with(|| a.path.cmp(&b.path))
+        });
         projects
     }
 }
@@ -291,46 +222,45 @@ fn resolve_project_list_path() -> Result<(PathBuf, PathBuf), PadoError> {
     Ok((pado_dir, path))
 }
 
+/// Resolves the CLI's default [`JsonProjectStore`] from `PADO_DATA_DIR` or platform data dir
+/// without creating directories on disk.
+pub fn default_project_store() -> Result<JsonProjectStore, PadoError> {
+    let (_, path) = resolve_project_list_path()?;
+    Ok(JsonProjectStore::new(path))
+}
+
 pub fn get_project_list_path() -> Result<PathBuf, PadoError> {
     let (pado_dir, path) = resolve_project_list_path()?;
     fs::create_dir_all(&pado_dir)?;
     Ok(path)
 }
 
-fn load_project_list_from_path(path: &Path) -> Result<ProjectList, PadoError> {
-    if !path.exists() {
-        return Ok(ProjectList::new());
-    }
+/// Serializes a [`ProjectRegistry`] using the canonical `projects.json` schema.
+pub fn format_registry_json(registry: &ProjectRegistry) -> Result<String, PadoError> {
+    registry_to_json_string(registry)
+}
 
-    let contents = fs::read_to_string(path)?;
-    serde_json::from_str(&contents)
-        .map_err(|e| PadoError::SerializationError(format!("projects.json: {}", e)))
+/// Parses a `projects.json` string into a [`ProjectRegistry`].
+pub fn parse_registry_json(contents: &str) -> Result<ProjectRegistry, PadoError> {
+    registry_from_json_str(contents)
 }
 
 pub fn load_project_list() -> Result<ProjectList, PadoError> {
     let path = get_project_list_path()?;
-    load_project_list_from_path(&path)
+    let registry = JsonProjectStore::new(path).load()?;
+    Ok(ProjectList::from(registry))
 }
 
 /// Loads the project list without creating the data directory if it does not exist.
 /// Intended for read-only callers such as shell completion.
 pub fn load_project_list_readonly() -> Result<ProjectList, PadoError> {
-    let (_, path) = resolve_project_list_path()?;
-    load_project_list_from_path(&path)
+    let store = default_project_store()?;
+    let registry = store.load_readonly()?;
+    Ok(ProjectList::from(registry))
 }
 
 pub fn save_project_list(list: &ProjectList) -> Result<(), PadoError> {
-    use std::io::Write;
     let path = get_project_list_path()?;
-    let parent = path.parent().ok_or_else(|| {
-        PadoError::InvalidPath("project list path has no parent directory".to_string())
-    })?;
-    let contents = serde_json::to_string_pretty(list)
-        .map_err(|e| PadoError::SerializationError(format!("projects.json: {}", e)))?;
-
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(contents.as_bytes())?;
-    tmp.flush()?;
-    tmp.persist(&path).map_err(|e| PadoError::Io(e.error))?;
-    Ok(())
+    let registry = list.to_registry();
+    JsonProjectStore::new(path).save(&registry)
 }

@@ -1,94 +1,69 @@
 use anyhow::{Context, Result};
+use libpado::{CommandAction, CommandSpec, Invocation};
+use std::ffi::OsString;
 use std::process::Command;
 
 use super::common::{SilentExit, check_status, resolve_current_root};
 
-fn shell_quote(arg: &str) -> String {
-    if !arg.is_empty()
-        && arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '='))
-    {
-        arg.to_string()
-    } else {
-        format!("'{}'", arg.replace('\'', "'\\''"))
-    }
-}
-
-fn run_project_action(action: &str, args: Vec<String>) -> Result<()> {
-    let config = pado::GlobalConfig::load().unwrap_or_default();
-    let root = resolve_current_root(&config, false)?;
-
-    let custom_cmd = pado::ProjectConfig::load(&root)
-        .context("failed to load .pado.toml")?
-        .and_then(|c| c.get_command(action).map(|s| s.to_string()));
-
-    let base_cmd = if let Some(cmd) = custom_cmd {
-        cmd
-    } else {
-        let build_system = libpado::BuildSystem::detect(&root);
-        let detected = match action {
-            "build" => build_system.build_command(),
-            "test" => build_system.test_command(),
-            "run" => build_system.run_command(),
-            _ => None,
-        };
-        detected
-            .map(|s| s.to_string())
-            .with_context(|| format!("no {} command detected for {}", action, root.display()))?
+fn execute_spec(spec: &CommandSpec) -> Result<()> {
+    println!("Running: {}", spec.invocation.display_command());
+    let status = match &spec.invocation {
+        Invocation::Direct { program, args } => Command::new(program)
+            .args(args)
+            .current_dir(&spec.cwd)
+            .status()
+            .context("failed to execute command")?,
+        Invocation::Shell { script } => Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .current_dir(&spec.cwd)
+            .status()
+            .context("failed to execute command")?,
     };
-
-    let full_cmd = if args.is_empty() {
-        base_cmd
-    } else {
-        let extra = args
-            .iter()
-            .map(|a| shell_quote(a))
-            .collect::<Vec<_>>()
-            .join(" ");
-        format!("{} {}", base_cmd, extra)
-    };
-
-    println!("Running: {}", full_cmd);
-    let status = Command::new("sh")
-        .arg("-c")
-        .arg(&full_cmd)
-        .current_dir(&root)
-        .status()
-        .context("failed to execute command")?;
-
     check_status(status)
 }
 
+fn run_project_action(action: CommandAction, args: Vec<String>) -> Result<()> {
+    let config = pado::GlobalConfig::load().unwrap_or_default();
+    let root = resolve_current_root(&config, false)?;
+    let extra: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+    let label = action.as_str().to_string();
+
+    let spec = libpado::resolve_command(&root, action, &extra)
+        .context("failed to load .pado.toml")?
+        .with_context(|| format!("no {} command detected for {}", label, root.display()))?;
+
+    execute_spec(&spec)
+}
+
 pub fn run_build(args: Vec<String>) -> Result<()> {
-    run_project_action("build", args)
+    run_project_action(CommandAction::Build, args)
 }
 
 pub fn run_test(args: Vec<String>) -> Result<()> {
-    run_project_action("test", args)
+    run_project_action(CommandAction::Test, args)
 }
 
 pub fn run_run(args: Vec<String>) -> Result<()> {
-    run_project_action("run", args)
+    run_project_action(CommandAction::Run, args)
 }
 
 pub fn run_exec(command: String) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
     let root = resolve_current_root(&config, false)?;
 
+    let config_path = root.join(".pado.toml");
     let project_cfg = pado::ProjectConfig::load(&root)
         .context("failed to load .pado.toml")?
         .context(".pado.toml not found in project root")?;
 
-    if let Some(cmd) = project_cfg.get_command(&command) {
-        println!("Running: {}", cmd);
-        let status = Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .current_dir(&root)
-            .status()
-            .context("failed to execute command")?;
-        check_status(status)
+    if let Some(spec) = libpado::resolve_command_with_config(
+        &root,
+        CommandAction::Custom(command.clone()),
+        Some((&project_cfg, config_path.as_path())),
+        &[],
+    ) {
+        execute_spec(&spec)
     } else {
         eprintln!("Command '{}' not found in .pado.toml", command);
         Err(SilentExit(1).into())

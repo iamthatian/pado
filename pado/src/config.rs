@@ -1,5 +1,5 @@
-use libpado::PROJECT_FILES;
 use libpado::PadoError;
+use libpado::default_project_markers;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
@@ -167,7 +167,7 @@ impl GlobalConfig {
     }
 
     pub fn get_all_markers(&self) -> Vec<&str> {
-        let mut markers: Vec<&str> = PROJECT_FILES.iter().copied().collect();
+        let mut markers: Vec<&str> = default_project_markers().collect();
         markers.extend(self.markers.additional.iter().map(|s| s.as_str()));
         markers
     }

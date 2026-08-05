@@ -281,13 +281,20 @@ fn test_atomic_save_and_load_with_pado_data_dir() {
     let key = normalize_key(&proj_dir);
     assert_eq!(loaded.projects.get(&key).unwrap().rank, 3.0);
 
-    // Ensure no temp files remain
-    let entries: Vec<_> = fs::read_dir(&data_dir)
+    // Ensure no temp files remain (only projects.json and its stable sidecar lock).
+    let mut entries: Vec<_> = fs::read_dir(&data_dir)
         .unwrap()
         .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
         .collect();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].file_name(), "projects.json");
+    entries.sort();
+    assert_eq!(
+        entries,
+        vec![
+            "projects.json".to_string(),
+            "projects.json.lock".to_string(),
+        ]
+    );
 
     unsafe {
         std::env::remove_var("PADO_DATA_DIR");

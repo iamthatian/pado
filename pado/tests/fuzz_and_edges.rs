@@ -164,16 +164,23 @@ fn test_rapid_atomic_saves_leave_zero_residue() {
         save_project_list(&list).unwrap();
     }
 
-    let entries: Vec<_> = fs::read_dir(&data_dir)
+    let mut entries: Vec<_> = fs::read_dir(&data_dir)
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().to_string())
         .collect();
+    entries.sort();
     unsafe {
         std::env::remove_var("PADO_DATA_DIR");
     }
 
-    assert_eq!(entries, vec!["projects.json".to_string()]);
+    assert_eq!(
+        entries,
+        vec![
+            "projects.json".to_string(),
+            "projects.json.lock".to_string(),
+        ]
+    );
 }
 
 #[test]

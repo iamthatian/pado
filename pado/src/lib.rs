@@ -8,7 +8,8 @@ pub use config::{
 };
 pub use query::{QueryMatch, QueryOptions, query_projects};
 pub use tracking::{
-    ProjectList, TrackedProject, get_project_list_path, load_project_list,
-    load_project_list_readonly, normalize_key, save_project_list,
+    JsonProjectStore, ProjectId, ProjectList, TrackedProject, default_project_store,
+    format_registry_json, get_project_list_path, load_project_list, load_project_list_readonly,
+    normalize_key, parse_registry_json, save_project_list,
 };
 pub use utils::format_time_ago;

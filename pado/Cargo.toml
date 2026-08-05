@@ -15,7 +15,7 @@ name = "pado"
 path = "src/main.rs"
 
 [dependencies]
-libpado = { version = "0.1.0", path = "../libpado" }
+libpado = { version = "0.1.0", path = "../libpado", features = ["config", "registry", "persistence-json"] }
 anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true

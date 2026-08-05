@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use pado::{ExcludeMatcher, GlobalConfig, expand_tilde, load_project_list, save_project_list};
+use pado::{ExcludeMatcher, GlobalConfig, expand_tilde};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,36 +8,49 @@ pub fn run_import(from: String, path: Option<PathBuf>, merge: bool) -> Result<()
     let config = GlobalConfig::load().unwrap_or_default();
     let excludes = config.exclude_matcher();
     let max_age = config.effective_max_age();
-    let mut list = load_project_list().context("failed to load project list")?;
 
-    let imported = match from.to_lowercase().as_str() {
-        "zoxide" => import_zoxide(
-            &mut list,
+    let entries = match from.to_lowercase().as_str() {
+        "zoxide" => collect_zoxide_entries(
             path.as_deref(),
-            merge,
             &config.markers.additional,
             &excludes,
-            max_age,
         )?,
-        "projectile" => import_projectile(&mut list, path.as_deref(), merge, &excludes, max_age)?,
+        "projectile" => collect_projectile_entries(path.as_deref(), &excludes)?,
         other => {
             anyhow::bail!("unsupported import source '{other}' (expected zoxide or projectile)")
         }
     };
 
-    save_project_list(&list).context("failed to save project list")?;
+    let store = pado::default_project_store().context("failed to resolve project store")?;
+    let now = chrono::Utc::now();
+    let imported = libpado::ProjectStore::update(&store, |registry| {
+        let mut count = 0;
+        for (meta, score_opt) in entries {
+            if !merge && registry.contains(&meta.path) {
+                continue;
+            }
+            if let Some(score) = score_opt {
+                registry.record_access(meta, score.max(1.0), max_age, now);
+            } else if merge {
+                registry.record_access(meta, 1.0, max_age, now);
+            } else {
+                registry.upsert(meta, now);
+            }
+            count += 1;
+        }
+        Ok(count)
+    })
+    .context("failed to update project list")?;
+
     println!("Imported {} project(s) from {}", imported, from);
     Ok(())
 }
 
-fn import_zoxide(
-    list: &mut pado::ProjectList,
+fn collect_zoxide_entries(
     path: Option<&Path>,
-    merge: bool,
     additional_markers: &[String],
     excludes: &ExcludeMatcher,
-    max_age: f64,
-) -> Result<usize> {
+) -> Result<Vec<(libpado::ProjectMetadata, Option<f64>)>> {
     let content = if let Some(file_path) = path {
         fs::read_to_string(file_path)
             .with_context(|| format!("failed to read zoxide export file {}", file_path.display()))?
@@ -55,7 +68,7 @@ fn import_zoxide(
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
 
-    let mut count = 0;
+    let mut entries = Vec::new();
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -85,24 +98,17 @@ fn import_zoxide(
         if canon != dir && excludes.matches_lexical(&canon) {
             continue;
         }
-        if !merge && list.projects.contains_key(canon.to_string_lossy().as_ref()) {
-            continue;
-        }
 
-        list.add_or_bump_canonical(canon, score.max(1.0), max_age);
-        count += 1;
+        entries.push((libpado::ProjectMetadata::inspect(canon), Some(score)));
     }
 
-    Ok(count)
+    Ok(entries)
 }
 
-fn import_projectile(
-    list: &mut pado::ProjectList,
+fn collect_projectile_entries(
     path: Option<&Path>,
-    merge: bool,
     excludes: &ExcludeMatcher,
-    max_age: f64,
-) -> Result<usize> {
+) -> Result<Vec<(libpado::ProjectMetadata, Option<f64>)>> {
     let resolved_path = if let Some(p) = path {
         p.to_path_buf()
     } else {
@@ -122,7 +128,7 @@ fn import_projectile(
         )
     })?;
 
-    let mut count = 0;
+    let mut entries = Vec::new();
     for raw in parse_elisp_strings(&content) {
         let expanded = expand_tilde(&raw);
         let dir = PathBuf::from(expanded.trim_end_matches('/'));
@@ -135,18 +141,10 @@ fn import_projectile(
         if canon != dir && excludes.matches_lexical(&canon) {
             continue;
         }
-        if !merge && list.projects.contains_key(canon.to_string_lossy().as_ref()) {
-            continue;
-        }
-        if merge {
-            list.add_or_bump_canonical(canon, 1.0, max_age);
-        } else {
-            list.add_project_canonical(canon);
-        }
-        count += 1;
+        entries.push((libpado::ProjectMetadata::inspect(canon), None));
     }
 
-    Ok(count)
+    Ok(entries)
 }
 
 fn parse_elisp_strings(input: &str) -> Vec<String> {

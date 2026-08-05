@@ -287,10 +287,15 @@ impl Run for Cli {
                     if !excludes.matches_lexical(&root)
                         && let Ok(canon) = root.canonicalize()
                         && (canon == root || !excludes.matches_lexical(&canon))
-                        && let Ok(mut list) = pado::load_project_list()
+                        && let Ok(store) = pado::default_project_store()
                     {
-                        list.add_or_bump_canonical(canon, 1.0, config.effective_max_age());
-                        let _ = pado::save_project_list(&list);
+                        let meta = libpado::ProjectMetadata::inspect(canon);
+                        let max_age = config.effective_max_age();
+                        let now = chrono::Utc::now();
+                        let _ = libpado::ProjectStore::update(&store, |registry| {
+                            registry.record_access(meta, 1.0, max_age, now);
+                            Ok(())
+                        });
                     }
                 }
 
