@@ -8,8 +8,8 @@ use std::env;
 use std::io::IsTerminal;
 
 use crate::ascii::{color_palette_line, is_non_code_language, render_side_by_side, select_logo};
-use crate::stats::{LanguageStats, get_language_stats};
 use crate::utils::{create_percentage_bar, format_time_ago};
+use padofetch::stats::{LanguageStats, get_language_stats};
 
 pub struct InfoOptions {
     pub no_color: bool,

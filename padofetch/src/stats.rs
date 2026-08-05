@@ -14,7 +14,7 @@ pub struct LanguageStats {
     pub blanks: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ProjectStats {
     pub languages: Vec<LanguageStats>,
     pub total_lines: usize,

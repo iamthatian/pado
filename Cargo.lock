@@ -1954,6 +1954,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 name = "libpado"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "criterion",
  "dirs",
  "gix",
@@ -1962,6 +1963,7 @@ dependencies = [
  "phf 0.14.0",
  "proptest",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",

@@ -1,7 +1,7 @@
 use libpado::ProjectType;
 
 use crate::ascii_data::{AsciiLogo, LOGOS, PADO_FALLBACK};
-use crate::stats::LanguageStats;
+use padofetch::stats::LanguageStats;
 
 fn find_logo_by_exact_name(name: &str) -> Option<&'static AsciiLogo> {
     LOGOS.iter().find(|l| l.name.eq_ignore_ascii_case(name))

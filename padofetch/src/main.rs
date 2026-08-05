@@ -6,7 +6,6 @@ mod ascii;
 mod ascii_data;
 mod cli;
 mod commands;
-mod stats;
 mod utils;
 
 use cli::{Cli, Commands};

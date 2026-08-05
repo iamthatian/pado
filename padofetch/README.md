@@ -102,6 +102,20 @@ Healthy:
 padofetch deps
 ```
 
+## Library Usage
+
+`padofetch` also exposes a Rust library target (`padofetch::stats`, `padofetch::health`, `padofetch::dependencies`) for structured analytics without invoking the CLI:
+
+```rust
+use padofetch::{check_health, get_language_stats, inspect_dependencies};
+use std::path::Path;
+
+let root = Path::new(".");
+let stats = get_language_stats(root)?;
+let health = check_health(root)?;
+let deps = inspect_dependencies(root)?;
+```
+
 ## Dependencies
 
 - **tokei**: Fast language statistics
