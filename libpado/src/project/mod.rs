@@ -4,6 +4,8 @@ pub mod detection;
 pub mod discovery;
 pub mod markers;
 pub mod metadata;
+pub mod rules;
+pub mod workspace;
 
 pub use crate::index::list_project_files;
 pub use detection::{
@@ -18,4 +20,13 @@ pub use markers::default_project_markers;
 pub use metadata::{
     ProjectInfo, get_project_info, inspect_project, inspect_project_root,
     inspect_project_root_with_entries,
+};
+pub use rules::{
+    CustomProjectTypeRule, collect_effective_markers, detect_project_type_names, matches_markers,
+    validate_project_type_rules,
+};
+pub use workspace::{
+    ProjectRoots, WorkspaceLayout, WorkspaceMember, inspect_workspace, resolve_declared_members,
+    resolve_nearest_package, resolve_nearest_package_with_markers, resolve_roots,
+    resolve_roots_with_markers,
 };

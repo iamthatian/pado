@@ -64,6 +64,11 @@ impl RootEntries {
             .iter()
             .any(|name| exts.iter().any(|ext| name.ends_with(ext)))
     }
+
+    /// Iterates over immediate entry names in this root directory.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(String::as_str)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,6 +308,8 @@ static PROJECT_TYPE_RULES: &[ProjectTypeRule] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 pub enum WorkspaceKind {
     Cargo,
     Pnpm,

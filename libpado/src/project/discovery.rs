@@ -2,6 +2,7 @@
 
 use super::detection::{contains_project_file, is_project_root_with_markers};
 use super::markers::DISCOVERY_IGNORED_DIRS;
+use super::workspace::inspect_workspace;
 use crate::error::PadoError;
 use ignore::WalkBuilder;
 use std::{
@@ -10,7 +11,7 @@ use std::{
 };
 
 pub fn discover_subprojects(root: &Path, max_depth: usize) -> Vec<PathBuf> {
-    scan_projects(root, max_depth, |p| {
+    scan_projects(root, max_depth, false, |p| {
         contains_project_file(p).unwrap_or(false)
     })
     .unwrap_or_default()
@@ -21,12 +22,15 @@ pub fn discover_projects(search_path: &Path, max_depth: usize) -> Result<Vec<Pat
 }
 
 /// Discovers project roots under `search_path` up to `max_depth`, including custom markers.
+///
+/// Declared workspace members of an already-discovered workspace root are deduplicated
+/// unless they are independent nested VCS repositories/submodules.
 pub fn discover_projects_with_markers(
     search_path: &Path,
     max_depth: usize,
     additional_markers: &[String],
 ) -> Result<Vec<PathBuf>, PadoError> {
-    scan_projects(search_path, max_depth, |p| {
+    scan_projects(search_path, max_depth, true, |p| {
         is_project_root_with_markers(p, additional_markers)
     })
 }
@@ -34,6 +38,7 @@ pub fn discover_projects_with_markers(
 fn scan_projects<F>(
     root: &Path,
     max_depth: usize,
+    dedup_workspace_members: bool,
     mut predicate: F,
 ) -> Result<Vec<PathBuf>, PadoError>
 where
@@ -41,6 +46,7 @@ where
 {
     let mut found = Vec::new();
     let mut visited = HashSet::new();
+    let mut skipped_members = HashSet::new();
 
     let walker = WalkBuilder::new(root)
         .hidden(true)
@@ -66,8 +72,23 @@ where
             continue;
         }
 
-        if path.is_dir() && predicate(path) && visited.insert(path.to_path_buf()) {
-            found.push(path.to_path_buf());
+        if path.is_dir() && predicate(path) {
+            if dedup_workspace_members
+                && skipped_members.contains(path)
+                && crate::vcs::detect(path).is_none()
+            {
+                continue;
+            }
+            if visited.insert(path.to_path_buf()) {
+                if dedup_workspace_members
+                    && let Some(layout) = inspect_workspace(path)
+                {
+                    for member in layout.declared_members {
+                        skipped_members.insert(member.path);
+                    }
+                }
+                found.push(path.to_path_buf());
+            }
         }
     }
 
