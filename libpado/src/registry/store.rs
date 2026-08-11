@@ -92,10 +92,22 @@ mod json_store {
     use std::io::Write;
     use std::path::{Path, PathBuf};
 
-    /// On-disk JSON representation compatible with legacy `projects.json` files.
+    const REGISTRY_SCHEMA_VERSION: u32 = 2;
+
+    fn default_schema_version() -> u32 {
+        1
+    }
+
+    /// On-disk JSON representation compatible with legacy v1 and v2 `projects.json` files.
     #[derive(Debug, Default, Serialize, Deserialize)]
     struct JsonRegistryFile {
+        #[serde(default = "default_schema_version")]
+        schema_version: u32,
         projects: BTreeMap<String, TrackedProject>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        aliases: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        preferred_checkouts: BTreeMap<String, String>,
     }
 
     /// Explicit-path JSON-backed [`ProjectStore`] with interprocess locking and atomic replacement.
@@ -232,7 +244,7 @@ mod json_store {
         registry_from_json_str(&contents)
     }
 
-    /// Parses a `projects.json` document into a [`ProjectRegistry`].
+    /// Parses a v1 or v2 `projects.json` document into a [`ProjectRegistry`].
     pub fn registry_from_json_str(contents: &str) -> Result<ProjectRegistry, PadoError> {
         let parsed: JsonRegistryFile = serde_json::from_str(contents)
             .map_err(|e| PadoError::SerializationError(format!("projects.json: {e}")))?;
@@ -243,6 +255,12 @@ mod json_store {
                 project.path = PathBuf::from(key);
             }
             registry.insert(project);
+        }
+        for (alias, target) in parsed.aliases {
+            registry.set_alias(alias, PathBuf::from(target));
+        }
+        for (group, target) in parsed.preferred_checkouts {
+            registry.set_preferred_checkout(group, PathBuf::from(target));
         }
         Ok(registry)
     }
@@ -268,7 +286,34 @@ mod json_store {
             projects.insert(key.to_string(), project.clone());
         }
 
-        let file = JsonRegistryFile { projects };
+        let mut aliases = BTreeMap::new();
+        for (alias, target) in registry.aliases() {
+            let target_str = target.to_str().ok_or_else(|| {
+                PadoError::InvalidPath(format!(
+                    "cannot persist non-UTF-8 alias target to JSON: {}",
+                    target.display()
+                ))
+            })?;
+            aliases.insert(alias.clone(), target_str.to_string());
+        }
+
+        let mut preferred_checkouts = BTreeMap::new();
+        for (group, target) in registry.preferred_checkouts() {
+            let target_str = target.to_str().ok_or_else(|| {
+                PadoError::InvalidPath(format!(
+                    "cannot persist non-UTF-8 checkout path to JSON: {}",
+                    target.display()
+                ))
+            })?;
+            preferred_checkouts.insert(group.clone(), target_str.to_string());
+        }
+
+        let file = JsonRegistryFile {
+            schema_version: REGISTRY_SCHEMA_VERSION,
+            projects,
+            aliases,
+            preferred_checkouts,
+        };
         serde_json::to_string_pretty(&file)
             .map_err(|e| PadoError::SerializationError(format!("projects.json: {e}")))
     }

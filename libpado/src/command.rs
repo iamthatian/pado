@@ -11,6 +11,10 @@ use crate::build::BuildSystem;
 use crate::config::ProjectConfig;
 #[cfg(feature = "config")]
 use crate::error::PadoError;
+#[cfg(feature = "config")]
+use crate::project::{CustomProjectTypeRule, RootEntries, detect_project_type_names};
+#[cfg(feature = "config")]
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -40,13 +44,29 @@ impl CommandAction {
 /// Provenance of a resolved [`CommandSpec`].
 ///
 /// Embedders can inspect this before execution to distinguish known built-in toolchain
-/// invocations from arbitrary repository-provided shell scripts.
+/// invocations from arbitrary repository-provided or user-configured shell scripts.
+///
+/// **Security note**: Discovered commands (especially from `.pado.toml`) are NOT automatically
+/// trusted; callers should inspect `origin` and `invocation` before executing them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandOrigin {
     /// Derived from a detected built-in [`BuildSystem`].
     Builtin(BuildSystem),
+    /// Loaded from a custom `[project_types.<name>.commands]` rule in global configuration.
+    CustomProjectType(String),
     /// Loaded from a `.pado.toml` file at the given path.
     ProjectConfig(PathBuf),
+}
+
+impl CommandOrigin {
+    /// Returns a concise human/machine-readable source label.
+    pub fn source_label(&self) -> String {
+        match self {
+            CommandOrigin::Builtin(bs) => format!("builtin:{}", bs.as_str()),
+            CommandOrigin::CustomProjectType(name) => format!("project_types.{name}"),
+            CommandOrigin::ProjectConfig(_) => ".pado.toml".to_string(),
+        }
+    }
 }
 
 /// How a command should be invoked.
@@ -102,6 +122,14 @@ impl Invocation {
                 }
                 Invocation::Shell { script }
             }
+        }
+    }
+
+    /// Returns `"direct"` or `"shell"` describing how this command is executed.
+    pub fn mode_label(&self) -> &'static str {
+        match self {
+            Invocation::Direct { .. } => "direct",
+            Invocation::Shell { .. } => "shell",
         }
     }
 
@@ -188,6 +216,113 @@ pub fn resolve_command_with_config(
     }
 
     resolve_builtin_command(root, action).map(|spec| spec.with_extra_args(extra_args))
+}
+
+/// Resolves a command plan using optional `.pado.toml` config AND custom `[project_types.*]`
+/// rules with deterministic precedence:
+///
+/// 1. Explicit `.pado.toml` `[commands]` (`CommandOrigin::ProjectConfig`, `Invocation::Shell`)
+/// 2. Matched `[project_types.<name>.commands]` (`CommandOrigin::CustomProjectType`, `Invocation::Shell`)
+/// 3. Built-in `BuildSystem` defaults (`CommandOrigin::Builtin`, `Invocation::Direct`)
+#[cfg(feature = "config")]
+pub fn resolve_command_full(
+    root: &Path,
+    action: CommandAction,
+    config: Option<(&ProjectConfig, &Path)>,
+    custom_types: &BTreeMap<String, CustomProjectTypeRule>,
+    extra_args: &[OsString],
+) -> Option<CommandSpec> {
+    if let Some((cfg, config_path)) = config
+        && let Some(script) = cfg.get_command(action.as_str())
+    {
+        return Some(
+            CommandSpec {
+                action,
+                invocation: Invocation::shell(script),
+                cwd: root.to_path_buf(),
+                build_system: None,
+                origin: CommandOrigin::ProjectConfig(config_path.to_path_buf()),
+            }
+            .with_extra_args(extra_args),
+        );
+    }
+
+    if !custom_types.is_empty()
+        && let Ok(entries) = RootEntries::scan(root)
+    {
+        let override_lang = config.and_then(|(cfg, _)| cfg.language.as_deref());
+        let matched_types = detect_project_type_names(root, &entries, custom_types, override_lang);
+        for type_name in matched_types {
+            if let Some(rule) = custom_types.get(&type_name)
+                && rule.enabled
+                && let Some(script) = rule.commands.get(action.as_str())
+            {
+                return Some(
+                    CommandSpec {
+                        action,
+                        invocation: Invocation::shell(script),
+                        cwd: root.to_path_buf(),
+                        build_system: None,
+                        origin: CommandOrigin::CustomProjectType(type_name),
+                    }
+                    .with_extra_args(extra_args),
+                );
+            }
+        }
+    }
+
+    resolve_builtin_command(root, action).map(|spec| spec.with_extra_args(extra_args))
+}
+
+/// Discovers and resolves all available project commands without executing any of them.
+///
+/// Combines explicit `.pado.toml` `[commands]`, matched custom `[project_types.*]` commands,
+/// and conventional built-in defaults (`build`, `test`, `run`, `outdated`) in deterministic order.
+#[cfg(feature = "config")]
+pub fn list_commands(
+    root: &Path,
+    config: Option<(&ProjectConfig, &Path)>,
+    custom_types: &BTreeMap<String, CustomProjectTypeRule>,
+) -> Vec<CommandSpec> {
+    let mut action_names: BTreeSet<String> = BTreeSet::new();
+    for builtin_name in ["build", "test", "run", "outdated"] {
+        action_names.insert(builtin_name.to_string());
+    }
+    if let Some((cfg, _)) = config {
+        for name in cfg.commands.keys() {
+            action_names.insert(name.clone());
+        }
+    }
+    if !custom_types.is_empty()
+        && let Ok(entries) = RootEntries::scan(root)
+    {
+        let override_lang = config.and_then(|(cfg, _)| cfg.language.as_deref());
+        let matched = detect_project_type_names(root, &entries, custom_types, override_lang);
+        for type_name in matched {
+            if let Some(rule) = custom_types.get(&type_name)
+                && rule.enabled
+            {
+                for name in rule.commands.keys() {
+                    action_names.insert(name.clone());
+                }
+            }
+        }
+    }
+
+    let mut specs = Vec::new();
+    for name in action_names {
+        let action = match name.as_str() {
+            "build" => CommandAction::Build,
+            "test" => CommandAction::Test,
+            "run" => CommandAction::Run,
+            "outdated" => CommandAction::Outdated,
+            other => CommandAction::Custom(other.to_string()),
+        };
+        if let Some(spec) = resolve_command_full(root, action, config, custom_types, &[]) {
+            specs.push(spec);
+        }
+    }
+    specs
 }
 
 /// Loads `.pado.toml` (if present) from `root` and resolves the command plan for `action`.

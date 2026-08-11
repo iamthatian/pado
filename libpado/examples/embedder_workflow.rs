@@ -43,6 +43,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(spec) = resolve_command(&root, CommandAction::Test, &[])? {
         let trust = match &spec.origin {
             CommandOrigin::Builtin(bs) => format!("built-in ({})", bs.as_str()),
+            CommandOrigin::CustomProjectType(name) => format!("custom project type ({name})"),
             CommandOrigin::ProjectConfig(cfg) => format!("project config ({})", cfg.display()),
         };
         let mode = match &spec.invocation {

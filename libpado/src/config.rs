@@ -14,7 +14,16 @@ pub struct ProjectConfig {
     pub workspace: Option<bool>,
 
     #[serde(default)]
+    pub workspace_members: Vec<String>,
+
+    #[serde(default)]
+    pub workspace_exclude: Vec<String>,
+
+    #[serde(default)]
     pub commands: HashMap<String, String>,
+
+    #[serde(default)]
+    pub search: crate::search::SearchConfig,
 }
 
 impl ProjectConfig {

@@ -44,11 +44,12 @@ pub mod index;
 pub mod project;
 #[cfg(feature = "registry")]
 pub mod registry;
+pub mod search;
 pub mod vcs;
 
 pub use build::BuildSystem;
 #[cfg(feature = "config")]
-pub use command::{resolve_command, resolve_command_with_config};
+pub use command::{list_commands, resolve_command, resolve_command_full, resolve_command_with_config};
 pub use command::{
     CommandAction, CommandOrigin, CommandSpec, Invocation, resolve_builtin_command,
     resolve_builtin_command_for,
@@ -61,20 +62,34 @@ pub use exclude::{
 };
 pub use index::list_project_files;
 pub use project::{
-    ProjectInfo, ProjectType, RootEntries, WorkspaceKind, contains_project_file,
+    CustomProjectTypeRule, ProjectInfo, ProjectRoots, ProjectType, RootEntries, WorkspaceKind,
+    WorkspaceLayout, WorkspaceMember, collect_effective_markers, contains_project_file,
     contains_project_file_with_markers, default_project_markers, detect_monorepo,
-    detect_project_type, detect_project_types, detect_project_types_from_entries,
-    detect_workspace_kind, detect_workspace_kind_from_entries, discover_projects,
-    discover_projects_with_markers, discover_subprojects, find_project_root,
+    detect_project_type, detect_project_type_names, detect_project_types,
+    detect_project_types_from_entries, detect_workspace_kind, detect_workspace_kind_from_entries,
+    discover_projects, discover_projects_with_markers, discover_subprojects, find_project_root,
     find_project_root_with_markers, find_workspace_root, find_workspace_root_with_markers,
     get_project_info, inspect_project, inspect_project_root, inspect_project_root_with_entries,
-    is_project_root, is_project_root_with_markers,
+    inspect_workspace, is_project_root, is_project_root_with_markers, matches_markers,
+    resolve_declared_members, resolve_nearest_package, resolve_nearest_package_with_markers,
+    resolve_roots, resolve_roots_with_markers, validate_project_type_rules,
 };
 #[cfg(feature = "persistence-json")]
 pub use registry::JsonProjectStore;
 #[cfg(feature = "registry")]
 pub use registry::{
-    InMemoryProjectStore, ProjectId, ProjectMetadata, ProjectRegistry, ProjectStore, QueryMatch,
-    QueryOptions, SortOrder, TrackedProject, query_projects,
+    InMemoryProjectStore, LogicalProjectView, ProjectFilter, ProjectId, ProjectMetadata,
+    ProjectRegistry, ProjectStore, QueryMatch, QueryOptions, SortOrder, TrackedProject,
+    query_projects,
 };
-pub use vcs::{Contributor, DirtyStatus, HistoryStats, Revision, StatusOptions, Vcs, VcsMetadata};
+pub use search::{
+    DEFAULT_TODO_KEYWORDS, DEFAULT_TODO_PATTERN, ResolvedSearchPreset, SearchConfig,
+    SearchPresetConfig, builtin_search_preset, escape_regex_literal, extract_matched_keyword,
+    resolve_search_preset,
+};
+pub use vcs::{
+    CheckState, CheckoutRole, Contributor, DirtyStatus, DiscoveredWorktree, GitWorktreeInfo,
+    HistoryStats, Revision, StatusOptions, UpstreamDivergence, Vcs, VcsMetadata, VcsStatusOptions,
+    VcsStatusReport, discover_git_worktrees, inspect_git_worktree, inspect_vcs_status,
+    inspect_vcs_status_for,
+};

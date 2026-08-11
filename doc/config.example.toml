@@ -1,0 +1,81 @@
+# Example Pado global configuration (~/.config/pado/config.toml)
+#
+# Rule precedence for project detection & command resolution:
+#   1. Per-project `.pado.toml` (`language`, `[commands]`, `[search.presets.*]`)
+#   2. User custom `[project_types.<name>]` in this file
+#   3. Built-in Pado detectors and build systems
+
+[markers]
+# Additional standalone root markers recognized during project discovery
+additional = [".workspace"]
+
+[defaults]
+sort_order = "frecency"   # frecency | time | access | name
+recent_limit = 10
+max_age = 10000.0
+
+[indexing]
+method = "native"
+ignore_patterns = []
+
+[prompt]
+format = "{name}:{type}"
+show_full_path = false
+
+[behavior]
+auto_star_on_add = false
+auto_add_on_cd = true
+require_confirmation_on_clear = true
+exclude_dirs = ["~/Downloads", "/tmp/*"]
+
+# ---------------------------------------------------------------------------
+# Custom Project Types
+# ---------------------------------------------------------------------------
+# Define custom ecosystems without modifying Pado source code.
+# Markers support exact filenames, relative subpaths, or globset patterns.
+
+[project_types.jai]
+markers = ["build.jai", "*.jai"]
+
+[project_types.jai.commands]
+build = "jai build.jai"
+test = "jai test.jai"
+
+[project_types.custom]
+markers = [".workspace"]
+
+# Disable a built-in project type detector by setting enabled = false:
+# [project_types.docker]
+# enabled = false
+
+# ---------------------------------------------------------------------------
+# Configurable Search Presets
+# ---------------------------------------------------------------------------
+# Built-in `todo` preset is always available (`pado todo` is shorthand for
+# `pado search --preset todo`). Override it or define your own presets below.
+
+[search.presets.todo]
+keywords = ["TODO", "FIXME", "BUG", "HACK", "XXX", "NOTE"]
+case_sensitive = true
+pattern = '\b(?P<keyword>{keywords})(?:\([^()\r\n]+\))?[ \t]*:'
+exclude = ["**/vendor/**"]
+
+# Markdown unchecked tasks
+[search.presets.unchecked]
+pattern = '^[ \t]*(?:[-*+]|\d+\.)[ \t]+\[ \]'
+include = ["**/*.md"]
+
+# Org-mode tasks
+[search.presets.org-tasks]
+pattern = '^\*+[ \t]+(?:TODO|NEXT|WAITING)\b'
+include = ["**/*.org"]
+
+# Rust unfinished implementations
+[search.presets.unimplemented]
+pattern = '\b(?:todo|unimplemented)!\s*\('
+include = ["**/*.rs"]
+
+# Safety documentation invariants
+[search.presets.safety]
+pattern = '\bSAFETY[ \t]*:'
+include = ["**/*.rs", "**/*.c", "**/*.h"]

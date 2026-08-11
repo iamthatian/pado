@@ -2119,6 +2119,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "dirs",
  "libpado",
  "serde",
  "serde_json",

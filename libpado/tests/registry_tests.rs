@@ -121,6 +121,7 @@ fn test_frecency_decay_aging_and_querying() {
             exclude: Some(PathBuf::from("/work/high")),
             project_type: Some("RUST".into()),
             starred_only: true,
+            ..Default::default()
         },
         now + Duration::minutes(5),
     );

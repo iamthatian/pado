@@ -4,13 +4,65 @@ use super::{ProjectRegistry, TrackedProject};
 use chrono::{DateTime, Utc};
 use std::path::PathBuf;
 
+/// Reusable filter predicate shared across `list`, `query`, and batch operations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProjectFilter {
+    pub exclude: Option<PathBuf>,
+    pub project_type: Option<String>,
+    pub tags: Vec<String>,
+    pub starred_only: bool,
+}
+
+impl ProjectFilter {
+    /// Returns `true` if `project` satisfies all active filter criteria.
+    pub fn matches(&self, project: &TrackedProject) -> bool {
+        if self.starred_only && !project.starred {
+            return false;
+        }
+        if let Some(ref ptype) = self.project_type
+            && !project.project_type.eq_ignore_ascii_case(ptype)
+        {
+            return false;
+        }
+        if !self.tags.is_empty()
+            && !self.tags.iter().all(|req| {
+                project
+                    .tags
+                    .iter()
+                    .any(|tag| tag.eq_ignore_ascii_case(req))
+            })
+        {
+            return false;
+        }
+        if let Some(ref excl) = self.exclude
+            && project.path.as_path() == excl.as_path()
+        {
+            return false;
+        }
+        true
+    }
+}
+
 /// Filtering and keyword options for [`query_projects`].
 #[derive(Debug, Clone, Default)]
 pub struct QueryOptions {
     pub keywords: Vec<String>,
     pub exclude: Option<PathBuf>,
     pub project_type: Option<String>,
+    pub tags: Vec<String>,
     pub starred_only: bool,
+}
+
+impl QueryOptions {
+    /// Extracts the shared [`ProjectFilter`] criteria from these query options.
+    pub fn filter(&self) -> ProjectFilter {
+        ProjectFilter {
+            exclude: self.exclude.clone(),
+            project_type: self.project_type.clone(),
+            tags: self.tags.clone(),
+            starred_only: self.starred_only,
+        }
+    }
 }
 
 /// A single match returned by [`query_projects`].
@@ -154,7 +206,7 @@ pub fn query_projects<'a>(
     opts: &QueryOptions,
     now: DateTime<Utc>,
 ) -> Vec<QueryMatch<'a>> {
-    let excluded = opts.exclude.as_deref();
+    let filter = opts.filter();
 
     let non_empty_keywords: Vec<&str> = opts
         .keywords
@@ -163,22 +215,7 @@ pub fn query_projects<'a>(
         .filter(|s| !s.is_empty())
         .collect();
 
-    let is_included = |project: &TrackedProject| -> bool {
-        if opts.starred_only && !project.starred {
-            return false;
-        }
-        if let Some(ref ptype) = opts.project_type
-            && !project.project_type.eq_ignore_ascii_case(ptype)
-        {
-            return false;
-        }
-        if let Some(excl) = excluded
-            && project.path.as_path() == excl
-        {
-            return false;
-        }
-        true
-    };
+    let is_included = |project: &TrackedProject| -> bool { filter.matches(project) };
 
     if non_empty_keywords.is_empty() {
         let mut matches: Vec<QueryMatch<'a>> = registry
@@ -196,6 +233,18 @@ pub fn query_projects<'a>(
     let case_sensitive = non_empty_keywords
         .iter()
         .any(|k| k.chars().any(|c| c.is_uppercase()));
+
+    // Exact single-keyword alias match gets top priority (8x frecency boost).
+    if non_empty_keywords.len() == 1
+        && let Some(alias_target) = registry.resolve_alias(non_empty_keywords[0])
+        && let Some(project) = registry.get(alias_target)
+        && is_included(project)
+    {
+        return vec![QueryMatch {
+            project,
+            score: project.frecency_score(now) * 8.0,
+        }];
+    }
 
     let last_kw = non_empty_keywords.last().copied().unwrap_or("");
 
