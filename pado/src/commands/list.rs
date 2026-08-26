@@ -1,8 +1,13 @@
 use anyhow::{Context, Result};
 use chrono::Utc;
+use libpado::{ProjectFilter, SortOrder};
 use std::path::PathBuf;
 
 use super::common::{FzfOptions, FzfOutcome, SilentExit, run_fzf_capture, try_current_root};
+use super::output::{
+    OutputFormat, ProjectRecord, resolve_output_format, write_json, write_jsonl, write_paths,
+    write_tsv_rows,
+};
 
 fn new_table_for(is_tty: bool, width: Option<u16>) -> comfy_table::Table {
     use comfy_table::{ContentArrangement, Table, presets};
@@ -24,70 +29,139 @@ fn new_table() -> comfy_table::Table {
     new_table_for(std::io::stdout().is_terminal(), None)
 }
 
-pub fn run_list(
-    json: bool,
-    verbose: bool,
-    path: bool,
-    score: bool,
-    sort_by: Option<String>,
-    starred: bool,
-    project_type: Option<String>,
-) -> Result<()> {
+pub struct ListCliArgs {
+    pub format: Option<OutputFormat>,
+    pub json: bool,
+    pub verbose: bool,
+    pub path: bool,
+    pub null: bool,
+    pub score: bool,
+    pub sort_by: Option<String>,
+    pub starred: bool,
+    pub project_type: Option<String>,
+    pub tags: Vec<String>,
+    pub checkouts: bool,
+}
+
+pub fn run_list(args: ListCliArgs) -> Result<()> {
+    let fmt = resolve_output_format(args.format, args.json, args.path, args.null)?;
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let list = pado::load_project_list().context("failed to load project list")?;
-
-    let sort_order = sort_by.as_ref().unwrap_or(&config.defaults.sort_order);
-
-    let projects: Vec<_> = if starred {
-        list.get_starred_projects()
-    } else {
-        list.get_projects_sorted_by(sort_order)
-    }
-    .into_iter()
-    .filter(|project| match project_type {
-        Some(ref ptype) => project.project_type.eq_ignore_ascii_case(ptype),
-        None => true,
-    })
-    .collect();
-
-    if projects.is_empty() {
-        if starred {
-            eprintln!("No starred projects. Use 'pado star' to star a project.");
-        } else if let Some(ref ptype) = project_type {
-            eprintln!("No tracked projects matching type '{}'.", ptype);
-        } else {
-            eprintln!(
-                "No projects tracked yet. Use 'pado add' or navigate to a project with 'pado'."
-            );
-        }
-        return Ok(());
-    }
+    let store = pado::default_project_store().context("failed to resolve project store")?;
+    let registry = store
+        .load_readonly()
+        .context("failed to load project list")?;
 
     let now = Utc::now();
-
-    if json {
-        if starred || project_type.is_some() {
-            println!("{}", serde_json::to_string_pretty(&projects)?);
+    let sort_order_str = args
+        .sort_by
+        .as_deref()
+        .unwrap_or(if args.starred {
+            "time"
         } else {
-            println!("{}", serde_json::to_string_pretty(&list)?);
-        }
-    } else if path {
-        for project in projects {
-            if score {
-                println!(
-                    "{:7.1} {}",
-                    project.frecency_score(now),
-                    project.path.display()
-                );
-            } else {
-                println!("{}", project.path.display());
+            config.defaults.sort_order.as_str()
+        });
+    let order = SortOrder::from_str_lossy(sort_order_str);
+
+    let filter = ProjectFilter {
+        exclude: None,
+        project_type: args.project_type.clone(),
+        tags: args.tags.clone(),
+        starred_only: args.starred,
+    };
+
+    let logical_views = if args.checkouts {
+        Vec::new()
+    } else {
+        registry.logical_projects(&filter, order, now)
+    };
+    let projects: Vec<&libpado::TrackedProject> = if args.checkouts {
+        registry.filter(&filter, order, now)
+    } else {
+        logical_views.iter().map(|v| v.preferred).collect()
+    };
+
+    if projects.is_empty() {
+        match fmt {
+            OutputFormat::Json => {
+                let empty: [ProjectRecord; 0] = [];
+                return write_json(&empty);
+            }
+            OutputFormat::Jsonl | OutputFormat::Tsv | OutputFormat::Path => return Ok(()),
+            OutputFormat::Text => {
+                if args.starred {
+                    eprintln!("No starred projects. Use 'pado star' to star a project.");
+                } else if !args.tags.is_empty() {
+                    eprintln!(
+                        "No tracked projects matching tag(s) '{}'.",
+                        args.tags.join(", ")
+                    );
+                } else if let Some(ref ptype) = args.project_type {
+                    eprintln!("No tracked projects matching type '{}'.", ptype);
+                } else {
+                    eprintln!(
+                        "No projects tracked yet. Use 'pado add' or navigate to a project with 'pado'."
+                    );
+                }
+                return Ok(());
             }
         }
-    } else if verbose {
+    }
+
+    let make_records = || -> Vec<ProjectRecord> {
+        if args.checkouts {
+            projects
+                .iter()
+                .map(|p| ProjectRecord::from_tracked(p, p.frecency_score(now)))
+                .collect()
+        } else {
+            logical_views
+                .iter()
+                .map(ProjectRecord::from_logical)
+                .collect()
+        }
+    };
+
+    match fmt {
+        OutputFormat::Json => {
+            let records = make_records();
+            return write_json(&records);
+        }
+        OutputFormat::Jsonl => {
+            let records = make_records();
+            return write_jsonl(records);
+        }
+        OutputFormat::Tsv => {
+            let records = make_records();
+            let rows = records.into_iter().map(|r| {
+                vec![
+                    r.name,
+                    r.project_type,
+                    r.path,
+                    format!("{:.1}", r.score),
+                    r.starred.to_string(),
+                    r.tags.join(","),
+                ]
+            });
+            return write_tsv_rows(rows);
+        }
+        OutputFormat::Path => {
+            if args.score && !args.null {
+                let records = make_records();
+                for rec in records {
+                    println!("{:7.1} {}", rec.score, rec.path);
+                }
+                return Ok(());
+            }
+            return write_paths(projects.iter().map(|p| p.path.as_path()), args.null);
+        }
+        OutputFormat::Text => {}
+    }
+
+    if args.verbose {
         let current_root = try_current_root(&config);
 
         let mut headers = vec!["", "Name", "Type", "Path", "Accessed", "Count"];
-        if score {
+        if args.score {
             headers.push("Score");
         }
         headers.push("★");
@@ -111,7 +185,7 @@ pub fn run_list(
                 last_accessed,
                 project.access_count.to_string(),
             ];
-            if score {
+            if args.score {
                 row.push(format!("{:.1}", project.frecency_score(now)));
             }
             row.push(star.to_string());
@@ -129,7 +203,7 @@ pub fn run_list(
                 "  "
             };
             let star = if project.starred { "★ " } else { "" };
-            if score {
+            if args.score {
                 println!(
                     "{:7.1} {}{}{}\t{}\t{}",
                     project.frecency_score(now),
