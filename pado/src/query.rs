@@ -1,7 +1,7 @@
 use crate::tracking::{ProjectList, TrackedProject};
 use chrono::{DateTime, Utc};
 
-pub use libpado::{QueryMatch, QueryOptions};
+pub use libpado::{ProjectFilter, QueryMatch, QueryOptions};
 
 /// Queries tracked projects using zoxide-style multi-keyword matching and frecency ranking.
 ///

@@ -32,20 +32,21 @@ pub fn check_status(status: ExitStatus) -> Result<()> {
 /// Resolves the project (or enclosing workspace) root from the current directory.
 pub fn resolve_current_root(config: &GlobalConfig, workspace: bool) -> Result<PathBuf> {
     let cwd = env::current_dir().context("failed to get current directory")?;
+    let markers = config.effective_markers();
     if workspace {
-        libpado::find_workspace_root_with_markers(&cwd, &config.markers.additional)
+        libpado::find_workspace_root_with_markers(&cwd, &markers)
             .context("no project or workspace root found")
     } else {
-        libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
-            .context("no project root found")
+        libpado::find_project_root_with_markers(&cwd, &markers).context("no project root found")
     }
 }
 
 /// Best-effort resolution of the current project root, returning `None` if outside a project.
 pub fn try_current_root(config: &GlobalConfig) -> Option<PathBuf> {
-    env::current_dir().ok().and_then(|cwd| {
-        libpado::find_project_root_with_markers(&cwd, &config.markers.additional).ok()
-    })
+    let markers = config.effective_markers();
+    env::current_dir()
+        .ok()
+        .and_then(|cwd| libpado::find_project_root_with_markers(&cwd, &markers).ok())
 }
 
 /// Configuration for invoking `fzf` with captured stdout.

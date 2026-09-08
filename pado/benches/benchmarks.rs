@@ -30,6 +30,9 @@ fn build_project_list(count: usize) -> ProjectList {
                 starred: i % 10 == 0,
                 rank: ((i % 50) + 1) as f64,
                 tags: Vec::new(),
+                project_group: None,
+                checkout_role: None,
+                worktree_name: None,
             },
         );
     }
@@ -47,6 +50,9 @@ fn bench_frecency_score(c: &mut Criterion) {
         starred: true,
         rank: 42.0,
         tags: Vec::new(),
+        project_group: None,
+        checkout_role: None,
+        worktree_name: None,
     };
 
     c.bench_function("frecency_score", |b| {
@@ -65,6 +71,7 @@ fn bench_query_projects(c: &mut Criterion) {
             exclude: Some(PathBuf::from("/Users/dev/Code/acme/service-0")),
             project_type: None,
             starred_only: false,
+            ..Default::default()
         };
 
         group.bench_with_input(BenchmarkId::from_parameter(size), &size, |b, _| {

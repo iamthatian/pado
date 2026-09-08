@@ -1,6 +1,6 @@
-use libpado::PadoError;
-use libpado::default_project_markers;
+use libpado::{CustomProjectTypeRule, PadoError, default_project_markers};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -23,6 +23,12 @@ pub struct GlobalConfig {
 
     #[serde(default)]
     pub behavior: BehaviorConfig,
+
+    #[serde(default)]
+    pub project_types: BTreeMap<String, CustomProjectTypeRule>,
+
+    #[serde(default)]
+    pub search: libpado::SearchConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -148,6 +154,7 @@ impl GlobalConfig {
         let contents = fs::read_to_string(&config_path)?;
         let config: GlobalConfig = toml::from_str(&contents)
             .map_err(|e| PadoError::ConfigParse(format!("global config: {}", e)))?;
+        libpado::validate_project_type_rules(&config.project_types)?;
 
         Ok(config)
     }
@@ -169,7 +176,17 @@ impl GlobalConfig {
     pub fn get_all_markers(&self) -> Vec<&str> {
         let mut markers: Vec<&str> = default_project_markers().collect();
         markers.extend(self.markers.additional.iter().map(|s| s.as_str()));
+        for rule in self.project_types.values() {
+            if rule.enabled {
+                markers.extend(rule.markers.iter().map(|s| s.as_str()));
+            }
+        }
         markers
+    }
+
+    /// Returns all additional markers configured via `[markers]` and enabled `[project_types.*]`.
+    pub fn effective_markers(&self) -> Vec<String> {
+        libpado::collect_effective_markers(&self.markers.additional, &self.project_types)
     }
 
     pub fn format_prompt(&self, name: &str, project_type: &str, path: &str) -> String {

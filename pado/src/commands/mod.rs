@@ -28,8 +28,11 @@ Shell Integration:
 
 Project Management:
   list         List all known projects
+  checkouts    List physical checkouts / worktrees for a project
+  alias        Manage project aliases
   stats        Show project statistics
   star         Star/unstar a project
+  tag          Manage project tags
   add          Add or bump project in known projects list
   remove       Remove project(s) from list
   clear        Clear all known projects
@@ -38,6 +41,8 @@ Project Management:
   import       Import projects from zoxide or projectile
 
 Build & Execution:
+  actions      List discovered project commands without executing them
+  action       Inspect or resolve a specific project command
   build        Build the current project (autodetects or uses .pado.toml)
   test         Test the current project (autodetects or uses .pado.toml)
   run          Run the current project (autodetects or uses .pado.toml)
@@ -45,10 +50,12 @@ Build & Execution:
   exec-all     Execute command in all tracked projects
 
 Project Insight:
+  inspect      Inspect project, workspace, and VCS metadata
   type         Detect and print project type
   files        List project files respecting .gitignore
   find         Find project files matching a pattern
-  search       Search project contents with ripgrep
+  search       Search project contents with ripgrep or named presets
+  todo         Find TODO/FIXME/BUG/HACK/XXX/NOTE annotations (preset shorthand)
   tree         Show project directory tree
 
 Configuration & Diagnostics:
@@ -82,8 +89,16 @@ pub enum Commands {
         exclude: Option<PathBuf>,
         #[arg(long = "type", short = 't')]
         project_type: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
         #[arg(long)]
         starred: bool,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        null: bool,
     },
 
     #[command(display_order = 2)]
@@ -103,6 +118,15 @@ pub enum Commands {
     #[command(display_order = 4)]
     Completions { shell: clap_complete::Shell },
 
+    #[command(display_order = 9)]
+    Inspect {
+        path: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+    },
+
     #[command(display_order = 10)]
     Type,
 
@@ -110,6 +134,12 @@ pub enum Commands {
     Files {
         #[arg(long, short)]
         pattern: Option<String>,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        null: bool,
     },
 
     #[command(display_order = 12)]
@@ -120,10 +150,64 @@ pub enum Commands {
     },
 
     #[command(display_order = 13)]
-    Search { query: String },
+    Search {
+        query: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long = "keyword", short = 'k')]
+        keywords: Vec<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        null: bool,
+    },
 
     #[command(display_order = 14)]
+    Todo {
+        #[arg(long = "keyword", short = 'k')]
+        keywords: Vec<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        null: bool,
+    },
+
+    #[command(display_order = 15)]
     Tree,
+
+    #[command(display_order = 18)]
+    Actions {
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 19)]
+    Action {
+        #[command(subcommand)]
+        command: build_cmd::ActionCommands,
+    },
 
     #[command(display_order = 20)]
     Build {
@@ -159,12 +243,16 @@ pub enum Commands {
 
     #[command(display_order = 30)]
     List {
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
         #[arg(long)]
         json: bool,
         #[arg(long, short)]
         verbose: bool,
         #[arg(long)]
         path: bool,
+        #[arg(long)]
+        null: bool,
         #[arg(long, short)]
         score: bool,
         #[arg(long)]
@@ -173,6 +261,40 @@ pub enum Commands {
         starred: bool,
         #[arg(long = "type", short = 't')]
         project_type: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        checkouts: bool,
+    },
+
+    #[command(display_order = 31)]
+    Checkouts {
+        /// Project name, alias, path, or omit for current project
+        project: Option<String>,
+        /// Set the preferred checkout path for this project
+        #[arg(long)]
+        prefer: Option<PathBuf>,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        null: bool,
+    },
+
+    #[command(display_order = 31)]
+    Alias {
+        /// Alias name
+        name: Option<String>,
+        /// Target project name or path
+        target: Option<String>,
+        /// Remove the named alias
+        #[arg(long, short)]
+        remove: bool,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
     },
 
     #[command(display_order = 31)]
@@ -200,6 +322,12 @@ pub enum Commands {
         path: Option<PathBuf>,
         #[arg(long)]
         unstar: bool,
+    },
+
+    #[command(display_order = 35)]
+    Tag {
+        #[command(subcommand)]
+        command: tag::TagCommands,
     },
 
     #[command(display_order = 35)]
@@ -269,15 +397,20 @@ mod import;
 mod info;
 mod init;
 mod list;
+mod output;
 mod query;
 mod remove;
+mod search;
+mod tag;
+mod worktree_cmd;
 
 pub use common::SilentExit;
 
 impl Run for Cli {
     fn run(self) -> Result<()> {
+        let workspace = self.workspace;
         match self.command {
-            Some(cmd) => cmd.run(),
+            Some(cmd) => cmd.run_with_workspace(workspace),
             None => {
                 let config = pado::GlobalConfig::load().unwrap_or_default();
                 let root = common::resolve_current_root(&config, self.workspace)?;
@@ -308,6 +441,12 @@ impl Run for Cli {
 
 impl Run for Commands {
     fn run(self) -> Result<()> {
+        self.run_with_workspace(false)
+    }
+}
+
+impl Commands {
+    fn run_with_workspace(self, workspace: bool) -> Result<()> {
         match self {
             Commands::Query {
                 keywords,
@@ -316,7 +455,11 @@ impl Run for Commands {
                 interactive,
                 exclude,
                 project_type,
+                tags,
                 starred,
+                format,
+                json,
+                null,
             } => query::run_query(query::QueryCliArgs {
                 keywords,
                 list,
@@ -324,7 +467,11 @@ impl Run for Commands {
                 interactive,
                 exclude,
                 project_type,
+                tags,
                 starred,
+                format,
+                json,
+                null,
             }),
             Commands::Init {
                 shell,
@@ -336,20 +483,51 @@ impl Run for Commands {
             Commands::Completions { shell } => init::run_completions(shell),
             Commands::Add { path, quiet, score } => add::run_add(path, quiet, score),
             Commands::Star { path, unstar } => add::run_star(path, unstar),
+            Commands::Tag { command } => tag::run_tag(command),
             Commands::Remove { path, all } => remove::run_remove(path, all),
             Commands::Clear { yes } => remove::run_clear(yes),
             Commands::Cleanup => remove::run_cleanup(),
             Commands::Discover { path, depth } => remove::run_discover(path, depth),
             Commands::Import { from, path, merge } => import::run_import(from, path, merge),
             Commands::List {
+                format,
                 json,
                 verbose,
                 path,
+                null,
                 score,
                 sort_by,
                 starred,
                 project_type,
-            } => list::run_list(json, verbose, path, score, sort_by, starred, project_type),
+                tags,
+                checkouts,
+            } => list::run_list(list::ListCliArgs {
+                format,
+                json,
+                verbose,
+                path,
+                null,
+                score,
+                sort_by,
+                starred,
+                project_type,
+                tags,
+                checkouts,
+            }),
+            Commands::Checkouts {
+                project,
+                prefer,
+                format,
+                json,
+                null,
+            } => worktree_cmd::run_checkouts(project, prefer, format, json, null),
+            Commands::Alias {
+                name,
+                target,
+                remove,
+                format,
+                json,
+            } => worktree_cmd::run_alias(name, target, remove, format, json),
             Commands::Recent { limit } => list::run_recent(limit),
             Commands::Stats => list::run_stats(),
             Commands::Switch {
@@ -357,11 +535,66 @@ impl Run for Commands {
                 starred,
                 print_only,
             } => list::run_switch(recent, starred, print_only),
+            Commands::Inspect { path, format, json } => {
+                info::run_inspect(path, workspace, format, json)
+            }
             Commands::Type => info::run_type(),
-            Commands::Files { pattern } => files::run_files(pattern),
-            Commands::Find { pattern, print } => files::run_find(pattern, print),
-            Commands::Search { query } => files::run_search(query),
-            Commands::Tree => files::run_tree(),
+            Commands::Files {
+                pattern,
+                format,
+                json,
+                null,
+            } => files::run_files(pattern, workspace, format, json, null),
+            Commands::Find { pattern, print } => files::run_find(pattern, print, workspace),
+            Commands::Search {
+                query,
+                preset,
+                keywords,
+                all,
+                tags,
+                project_type,
+                starred,
+                format,
+                json,
+                null,
+            } => search::run_search(search::SearchCliArgs {
+                query,
+                preset,
+                keywords,
+                all,
+                tags,
+                project_type,
+                starred,
+                format,
+                json,
+                null,
+                workspace,
+            }),
+            Commands::Todo {
+                keywords,
+                all,
+                tags,
+                project_type,
+                starred,
+                format,
+                json,
+                null,
+            } => search::run_search(search::SearchCliArgs {
+                query: None,
+                preset: Some("todo".to_string()),
+                keywords,
+                all,
+                tags,
+                project_type,
+                starred,
+                format,
+                json,
+                null,
+                workspace,
+            }),
+            Commands::Tree => files::run_tree(workspace),
+            Commands::Actions { format, json } => build_cmd::run_actions(workspace, format, json),
+            Commands::Action { command } => build_cmd::run_action(command, workspace),
             Commands::Build { args } => build_cmd::run_build(args),
             Commands::Test { args } => build_cmd::run_test(args),
             Commands::Run { args } => build_cmd::run_run(args),
