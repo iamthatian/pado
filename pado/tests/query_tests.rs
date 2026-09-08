@@ -12,6 +12,9 @@ fn make_project(path: &str, name: &str, ptype: &str, rank: f64, starred: bool) -
         starred,
         rank,
         tags: Vec::new(),
+        project_group: None,
+        checkout_role: None,
+        worktree_name: None,
     }
 }
 
@@ -129,6 +132,7 @@ fn test_exclude_type_and_starred_filters() {
             exclude: Some(PathBuf::from("/work/alpha")),
             project_type: None,
             starred_only: false,
+            ..Default::default()
         },
         Utc::now(),
     );
@@ -142,6 +146,7 @@ fn test_exclude_type_and_starred_filters() {
             exclude: None,
             project_type: Some("RUST".into()),
             starred_only: true,
+            ..Default::default()
         },
         Utc::now(),
     );

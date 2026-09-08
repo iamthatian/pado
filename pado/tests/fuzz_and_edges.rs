@@ -33,6 +33,9 @@ fn make_tracked(
         starred,
         rank,
         tags: Vec::new(),
+        project_group: None,
+        checkout_role: None,
+        worktree_name: None,
     }
 }
 
@@ -65,6 +68,7 @@ proptest! {
             exclude: exclude_path.clone(),
             project_type: if filter_rust { Some("rust".to_string()) } else { None },
             starred_only,
+            ..Default::default()
         };
 
         let now = Utc::now();

@@ -185,6 +185,9 @@ fn test_frecency_decay_buckets_and_star_bonus() {
         starred: false,
         rank: 2.0,
         tags: Vec::new(),
+        project_group: None,
+        checkout_role: None,
+        worktree_name: None,
     };
     assert!((base.frecency_score(now) - 8.0).abs() < 1e-6);
 
