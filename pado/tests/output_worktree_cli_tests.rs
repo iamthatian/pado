@@ -73,9 +73,21 @@ fn test_composable_output_tags_aliases_inspect_and_worktrees() {
     fs::write(doodle.join("Cargo.toml"), "[package]\nname = \"doodle\"\n").unwrap();
 
     // Track main, worktree, and doodle.
-    assert!(run_pado(&["add", naru.to_str().unwrap()], tmp.path(), &data, &cfg).status.success());
-    assert!(run_pado(&["add", naru_wt.to_str().unwrap()], tmp.path(), &data, &cfg).status.success());
-    assert!(run_pado(&["add", doodle.to_str().unwrap()], tmp.path(), &data, &cfg).status.success());
+    assert!(
+        run_pado(&["add", naru.to_str().unwrap()], tmp.path(), &data, &cfg)
+            .status
+            .success()
+    );
+    assert!(
+        run_pado(&["add", naru_wt.to_str().unwrap()], tmp.path(), &data, &cfg)
+            .status
+            .success()
+    );
+    assert!(
+        run_pado(&["add", doodle.to_str().unwrap()], tmp.path(), &data, &cfg)
+            .status
+            .success()
+    );
 
     // 3. Default `pado list --format json` groups logical projects (2 projects, not 3).
     let list_logical = run_pado(&["list", "--format", "json"], tmp.path(), &data, &cfg);
@@ -96,7 +108,12 @@ fn test_composable_output_tags_aliases_inspect_and_worktrees() {
     assert_eq!(checkouts_arr.len(), 3);
 
     // 4. `pado tag add` + `pado list --tag graphics --format path --null`.
-    let tag_out = run_pado(&["tag", "add", "doodle", "graphics"], tmp.path(), &data, &cfg);
+    let tag_out = run_pado(
+        &["tag", "add", "doodle", "graphics"],
+        tmp.path(),
+        &data,
+        &cfg,
+    );
     assert!(tag_out.status.success(), "{:?}", tag_out);
 
     let nul_out = run_pado(
@@ -106,7 +123,11 @@ fn test_composable_output_tags_aliases_inspect_and_worktrees() {
         &cfg,
     );
     assert!(nul_out.status.success());
-    let parts: Vec<&[u8]> = nul_out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()).collect();
+    let parts: Vec<&[u8]> = nul_out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .collect();
     assert_eq!(parts.len(), 1);
     assert!(String::from_utf8_lossy(parts[0]).ends_with("doodle"));
 
@@ -114,14 +135,24 @@ fn test_composable_output_tags_aliases_inspect_and_worktrees() {
     let alias_out = run_pado(&["alias", "engine", "doodle"], tmp.path(), &data, &cfg);
     assert!(alias_out.status.success(), "{:?}", alias_out);
 
-    let query_alias = run_pado(&["query", "engine", "--format", "json"], tmp.path(), &data, &cfg);
+    let query_alias = run_pado(
+        &["query", "engine", "--format", "json"],
+        tmp.path(),
+        &data,
+        &cfg,
+    );
     assert!(query_alias.status.success());
     let q_arr: Vec<serde_json::Value> = serde_json::from_slice(&query_alias.stdout).unwrap();
     assert_eq!(q_arr.len(), 1);
     assert_eq!(q_arr[0]["name"], "doodle");
 
     // 6. `pado checkouts naru --format json` lists both main and linked-worktree.
-    let co_out = run_pado(&["checkouts", "naru", "--format", "json"], tmp.path(), &data, &cfg);
+    let co_out = run_pado(
+        &["checkouts", "naru", "--format", "json"],
+        tmp.path(),
+        &data,
+        &cfg,
+    );
     assert!(co_out.status.success(), "{:?}", co_out);
     let co_arr: Vec<serde_json::Value> = serde_json::from_slice(&co_out.stdout).unwrap();
     assert_eq!(co_arr.len(), 2);

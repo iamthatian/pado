@@ -68,8 +68,16 @@ include = ["**/*.md"]
     let actions_out = run_pado(&["actions", "--format", "json"], &proj, &data, &cfg);
     assert!(actions_out.status.success(), "{:?}", actions_out);
     let actions: Vec<serde_json::Value> = serde_json::from_slice(&actions_out.stdout).unwrap();
-    assert!(actions.iter().any(|a| a["name"] == "verify" && a["source"] == ".pado.toml"));
-    assert!(actions.iter().any(|a| a["name"] == "build" && a["source"] == "project_types.jai"));
+    assert!(
+        actions
+            .iter()
+            .any(|a| a["name"] == "verify" && a["source"] == ".pado.toml")
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| a["name"] == "build" && a["source"] == "project_types.jai")
+    );
 
     // 3. `pado action resolve verify --format json` resolves without executing.
     let resolve_out = run_pado(
