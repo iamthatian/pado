@@ -102,9 +102,24 @@ fn test_frecency_decay_aging_and_querying() {
     let mut reg = ProjectRegistry::new();
     let now = ts(100_000);
 
-    reg.record_access(ProjectMetadata::new("/work/high", "high", "rust"), 80.0, 1000.0, now);
-    reg.record_access(ProjectMetadata::new("/work/low", "low", "node"), 1.0, 1000.0, now);
-    reg.record_access(ProjectMetadata::new("/work/star", "star", "rust"), 1.0, 1000.0, now);
+    reg.record_access(
+        ProjectMetadata::new("/work/high", "high", "rust"),
+        80.0,
+        1000.0,
+        now,
+    );
+    reg.record_access(
+        ProjectMetadata::new("/work/low", "low", "node"),
+        1.0,
+        1000.0,
+        now,
+    );
+    reg.record_access(
+        ProjectMetadata::new("/work/star", "star", "rust"),
+        1.0,
+        1000.0,
+        now,
+    );
     assert!(reg.set_starred(std::path::Path::new("/work/star"), true));
 
     // Aging prunes low unstarred entry but retains starred entry.
@@ -161,7 +176,10 @@ fn test_non_utf8_path_identity_preserved_in_memory() {
 
     let path_a = PathBuf::from(OsStr::from_bytes(b"/tmp/proj-\xfe"));
     let path_b = PathBuf::from(OsStr::from_bytes(b"/tmp/proj-\xff"));
-    assert_ne!(ProjectId::new(path_a.clone()), ProjectId::new(path_b.clone()));
+    assert_ne!(
+        ProjectId::new(path_a.clone()),
+        ProjectId::new(path_b.clone())
+    );
 
     let mut reg = ProjectRegistry::new();
     let now = ts(10);

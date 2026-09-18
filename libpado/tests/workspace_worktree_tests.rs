@@ -280,7 +280,8 @@ fn test_registry_logical_projects_aliases_tags_and_v1_migration() {
         reloaded.resolve_alias("engine"),
         Some(std::path::Path::new("/work/naru"))
     );
-    let views_reloaded = reloaded.logical_projects(&ProjectFilter::default(), SortOrder::Frecency, now);
+    let views_reloaded =
+        reloaded.logical_projects(&ProjectFilter::default(), SortOrder::Frecency, now);
     assert_eq!(
         views_reloaded[0].preferred.path,
         PathBuf::from("/work/naru-fix")

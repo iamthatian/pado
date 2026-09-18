@@ -48,11 +48,13 @@ pub mod search;
 pub mod vcs;
 
 pub use build::BuildSystem;
-#[cfg(feature = "config")]
-pub use command::{list_commands, resolve_command, resolve_command_full, resolve_command_with_config};
 pub use command::{
     CommandAction, CommandOrigin, CommandSpec, Invocation, resolve_builtin_command,
     resolve_builtin_command_for,
+};
+#[cfg(feature = "config")]
+pub use command::{
+    list_commands, resolve_command, resolve_command_full, resolve_command_with_config,
 };
 #[cfg(feature = "config")]
 pub use config::ProjectConfig;

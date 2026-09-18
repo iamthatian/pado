@@ -231,7 +231,11 @@ fn parse_gitdir_file(dot_git_file: &Path, checkout_root: &Path) -> Option<PathBu
 fn infer_main_worktree(common_dir: &Path) -> Option<PathBuf> {
     if common_dir.file_name().and_then(|n| n.to_str()) == Some(".git") {
         let parent = common_dir.parent()?;
-        Some(parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf()))
+        Some(
+            parent
+                .canonicalize()
+                .unwrap_or_else(|_| parent.to_path_buf()),
+        )
     } else {
         None
     }

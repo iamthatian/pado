@@ -247,7 +247,10 @@ impl BuildSystem {
     }
 
     /// Returns the direct `(program, args)` invocation for a built-in [`CommandAction`].
-    pub fn direct_command(&self, action: &CommandAction) -> Option<(&'static str, &'static [&'static str])> {
+    pub fn direct_command(
+        &self,
+        action: &CommandAction,
+    ) -> Option<(&'static str, &'static [&'static str])> {
         match action {
             CommandAction::Build => match self {
                 BuildSystem::Cargo => Some(("cargo", &["build"])),

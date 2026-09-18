@@ -185,18 +185,16 @@ pub fn resolve_declared_members(
         && let Ok(Some(cfg)) = crate::config::ProjectConfig::load(root)
         && !cfg.workspace_members.is_empty()
     {
-        return expand_member_globs(
-            root,
-            &cfg.workspace_members,
-            &cfg.workspace_exclude,
-            None,
-        );
+        return expand_member_globs(root, &cfg.workspace_members, &cfg.workspace_exclude, None);
     }
 
     match kind {
         WorkspaceKind::Cargo => parse_cargo_workspace_members(root),
         WorkspaceKind::Pnpm => parse_pnpm_workspace_members(root),
-        WorkspaceKind::NpmYarn | WorkspaceKind::Turbo | WorkspaceKind::Nx | WorkspaceKind::Lerna => {
+        WorkspaceKind::NpmYarn
+        | WorkspaceKind::Turbo
+        | WorkspaceKind::Nx
+        | WorkspaceKind::Lerna => {
             if entries.contains("pnpm-workspace.yaml") {
                 parse_pnpm_workspace_members(root)
             } else {
@@ -442,10 +440,7 @@ fn build_globset(patterns: &[String]) -> Option<GlobSet> {
     let mut builder = GlobSetBuilder::new();
     let mut added = false;
     for pat in patterns {
-        let normalized = pat
-            .trim()
-            .trim_start_matches("./")
-            .trim_end_matches('/');
+        let normalized = pat.trim().trim_start_matches("./").trim_end_matches('/');
         if normalized.is_empty() {
             continue;
         }

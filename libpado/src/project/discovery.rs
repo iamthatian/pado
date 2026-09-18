@@ -80,9 +80,7 @@ where
                 continue;
             }
             if visited.insert(path.to_path_buf()) {
-                if dedup_workspace_members
-                    && let Some(layout) = inspect_workspace(path)
-                {
+                if dedup_workspace_members && let Some(layout) = inspect_workspace(path) {
                     for member in layout.declared_members {
                         skipped_members.insert(member.path);
                     }

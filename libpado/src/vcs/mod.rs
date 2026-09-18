@@ -536,7 +536,14 @@ fn inspect_conflicts_for(root: &Path, vcs: Vcs) -> CheckState<bool> {
         Vcs::Jujutsu => {
             match command::run_command_stdout(
                 "jj",
-                &["log", "-r", "@", "--no-graph", "-T", "if(conflict, \"1\", \"0\")"],
+                &[
+                    "log",
+                    "-r",
+                    "@",
+                    "--no-graph",
+                    "-T",
+                    "if(conflict, \"1\", \"0\")",
+                ],
                 root,
             ) {
                 Some(out) => CheckState::Known(out.trim() == "1"),
@@ -578,7 +585,12 @@ fn resolve_git_dir(root: &Path) -> Option<PathBuf> {
     }
     if dot_git.is_file() {
         let contents = std::fs::read_to_string(&dot_git).ok()?;
-        let rest = contents.lines().next()?.trim().strip_prefix("gitdir:")?.trim();
+        let rest = contents
+            .lines()
+            .next()?
+            .trim()
+            .strip_prefix("gitdir:")?
+            .trim();
         let p = Path::new(rest);
         return Some(if p.is_absolute() {
             p.to_path_buf()

@@ -357,7 +357,10 @@ fn test_resolve_command_config_override_provenance_and_malformed_error() {
     let build_spec = resolve_command(tmp.path(), CommandAction::Build, &extra)
         .unwrap()
         .unwrap();
-    assert_eq!(build_spec.origin, CommandOrigin::ProjectConfig(cfg_path.clone()));
+    assert_eq!(
+        build_spec.origin,
+        CommandOrigin::ProjectConfig(cfg_path.clone())
+    );
     assert_eq!(build_spec.build_system, None);
     assert_eq!(
         build_spec.invocation,
@@ -377,7 +380,10 @@ fn test_resolve_command_config_override_provenance_and_malformed_error() {
     let lint_spec = resolve_command(tmp.path(), CommandAction::Custom("lint".into()), &[])
         .unwrap()
         .unwrap();
-    assert_eq!(lint_spec.origin, CommandOrigin::ProjectConfig(cfg_path.clone()));
+    assert_eq!(
+        lint_spec.origin,
+        CommandOrigin::ProjectConfig(cfg_path.clone())
+    );
     assert_eq!(
         lint_spec.invocation,
         Invocation::Shell {

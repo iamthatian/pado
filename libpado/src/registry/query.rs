@@ -25,12 +25,10 @@ impl ProjectFilter {
             return false;
         }
         if !self.tags.is_empty()
-            && !self.tags.iter().all(|req| {
-                project
-                    .tags
-                    .iter()
-                    .any(|tag| tag.eq_ignore_ascii_case(req))
-            })
+            && !self
+                .tags
+                .iter()
+                .all(|req| project.tags.iter().any(|tag| tag.eq_ignore_ascii_case(req)))
         {
             return false;
         }

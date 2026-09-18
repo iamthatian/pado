@@ -58,7 +58,9 @@ fn test_custom_project_type_rules_precedence_and_validation() {
 #[cfg(feature = "config")]
 #[test]
 fn test_command_resolution_precedence_and_listing() {
-    use libpado::{CommandAction, CommandOrigin, ProjectConfig, list_commands, resolve_command_full};
+    use libpado::{
+        CommandAction, CommandOrigin, ProjectConfig, list_commands, resolve_command_full,
+    };
 
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("mixed");
@@ -93,7 +95,10 @@ fn test_command_resolution_precedence_and_listing() {
         &[],
     )
     .unwrap();
-    assert_eq!(verify.origin, CommandOrigin::ProjectConfig(cfg_path.clone()));
+    assert_eq!(
+        verify.origin,
+        CommandOrigin::ProjectConfig(cfg_path.clone())
+    );
     assert_eq!(verify.invocation.mode_label(), "shell");
 
     // custom project type wins over builtin Cargo for build
@@ -215,7 +220,11 @@ fn test_unified_vcs_status_clean_dirty_and_conflict() {
     assert_eq!(clean.upstream, CheckState::Unknown); // no upstream configured
 
     // Simulate in-progress merge conflict via MERGE_HEAD.
-    fs::write(repo.join(".git/MERGE_HEAD"), "0000000000000000000000000000000000000000\n").unwrap();
+    fs::write(
+        repo.join(".git/MERGE_HEAD"),
+        "0000000000000000000000000000000000000000\n",
+    )
+    .unwrap();
     let conflict = inspect_vcs_status(
         &repo,
         VcsStatusOptions {

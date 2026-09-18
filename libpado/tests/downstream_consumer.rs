@@ -56,9 +56,7 @@ fn test_minimal_consumer_detection_indexing_and_command_plan() {
 #[test]
 fn test_full_embedder_registry_and_command_provenance_workflow() {
     use chrono::{TimeZone, Utc};
-    use libpado::{
-        JsonProjectStore, ProjectMetadata, ProjectStore, QueryOptions, resolve_command,
-    };
+    use libpado::{JsonProjectStore, ProjectMetadata, ProjectStore, QueryOptions, resolve_command};
     use std::path::Path;
 
     let tmp = TempDir::new().unwrap();
@@ -103,10 +101,7 @@ fn test_full_embedder_registry_and_command_provenance_workflow() {
     let test_plan = resolve_command(&proj, CommandAction::Test, &[])
         .unwrap()
         .unwrap();
-    assert_eq!(
-        test_plan.origin,
-        CommandOrigin::Builtin(BuildSystem::Cargo)
-    );
+    assert_eq!(test_plan.origin, CommandOrigin::Builtin(BuildSystem::Cargo));
     assert!(matches!(test_plan.invocation, Invocation::Direct { .. }));
 
     let verify_plan = resolve_command(&proj, CommandAction::Custom("verify".into()), &[])
