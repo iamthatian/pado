@@ -10,11 +10,7 @@ pub fn run_import(from: String, path: Option<PathBuf>, merge: bool) -> Result<()
     let max_age = config.effective_max_age();
 
     let entries = match from.to_lowercase().as_str() {
-        "zoxide" => collect_zoxide_entries(
-            path.as_deref(),
-            &config.markers.additional,
-            &excludes,
-        )?,
+        "zoxide" => collect_zoxide_entries(path.as_deref(), &config.markers.additional, &excludes)?,
         "projectile" => collect_projectile_entries(path.as_deref(), &excludes)?,
         other => {
             anyhow::bail!("unsupported import source '{other}' (expected zoxide or projectile)")

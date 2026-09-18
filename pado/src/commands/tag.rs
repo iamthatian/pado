@@ -72,7 +72,8 @@ fn resolve_tracked_project_path(
         if registry.contains(&canon) {
             return Ok(canon);
         }
-        if let Ok(root) = libpado::find_project_root_with_markers(&canon, &config.markers.additional)
+        if let Ok(root) =
+            libpado::find_project_root_with_markers(&canon, &config.markers.additional)
             && let Ok(root_canon) = root.canonicalize()
             && registry.contains(&root_canon)
         {

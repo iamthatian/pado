@@ -141,7 +141,10 @@ fn run_rg_json_in_target(
         cmd.arg("-g").arg(format!("!{glob}"));
     }
 
-    cmd.arg("-e").arg(pattern).arg(".").current_dir(&target.root);
+    cmd.arg("-e")
+        .arg(pattern)
+        .arg(".")
+        .current_dir(&target.root);
 
     let output = cmd
         .output()
@@ -150,7 +153,11 @@ fn run_rg_json_in_target(
     // ripgrep exits 0 (matches), 1 (no matches), 2 (error).
     if output.status.code() == Some(2) {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("ripgrep error in {}: {}", target.root.display(), stderr.trim());
+        bail!(
+            "ripgrep error in {}: {}",
+            target.root.display(),
+            stderr.trim()
+        );
     }
 
     let root_str = target.root.to_string_lossy().into_owned();
@@ -368,10 +375,7 @@ pub fn run_search(args: SearchCliArgs) -> Result<()> {
                         m.project_id, m.path, m.line, m.column, kw_badge, m.text
                     );
                 } else {
-                    println!(
-                        "{}:{}:{}: {}{}",
-                        m.path, m.line, m.column, kw_badge, m.text
-                    );
+                    println!("{}:{}:{}: {}{}", m.path, m.line, m.column, kw_badge, m.text);
                 }
             }
             Ok(())

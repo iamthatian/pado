@@ -134,6 +134,16 @@ pub enum Commands {
     Files {
         #[arg(long, short)]
         pattern: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long)]
+        checkouts: bool,
         #[arg(long, value_enum)]
         format: Option<output::OutputFormat>,
         #[arg(long)]
@@ -235,10 +245,20 @@ pub enum Commands {
 
     #[command(display_order = 24)]
     ExecAll {
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long)]
+        checkouts: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        shell: bool,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
-        #[arg(long)]
-        tag: Option<String>,
     },
 
     #[command(display_order = 30)]
@@ -541,10 +561,26 @@ impl Commands {
             Commands::Type => info::run_type(),
             Commands::Files {
                 pattern,
+                all,
+                tags,
+                project_type,
+                starred,
+                checkouts,
                 format,
                 json,
                 null,
-            } => files::run_files(pattern, workspace, format, json, null),
+            } => files::run_files(files::FilesCliArgs {
+                pattern,
+                all,
+                tags,
+                project_type,
+                starred,
+                checkouts,
+                workspace,
+                format,
+                json,
+                null,
+            }),
             Commands::Find { pattern, print } => files::run_find(pattern, print, workspace),
             Commands::Search {
                 query,
@@ -599,7 +635,23 @@ impl Commands {
             Commands::Test { args } => build_cmd::run_test(args),
             Commands::Run { args } => build_cmd::run_run(args),
             Commands::Exec { command } => build_cmd::run_exec(command),
-            Commands::ExecAll { command, tag } => build_cmd::run_exec_all(command, tag),
+            Commands::ExecAll {
+                tags,
+                project_type,
+                starred,
+                checkouts,
+                dry_run,
+                shell,
+                command,
+            } => build_cmd::run_exec_all(build_cmd::ExecAllCliArgs {
+                command,
+                tags,
+                project_type,
+                starred,
+                checkouts,
+                dry_run,
+                shell,
+            }),
             Commands::Config { path, edit, show } => config_cmd::run_config(path, edit, show),
             Commands::Doctor => doctor::run_doctor(),
         }

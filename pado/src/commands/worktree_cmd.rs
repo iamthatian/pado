@@ -57,7 +57,8 @@ fn resolve_project_target(
         if registry.contains(&canon) {
             return Ok(canon);
         }
-        if let Ok(root) = libpado::find_project_root_with_markers(&canon, &config.markers.additional)
+        if let Ok(root) =
+            libpado::find_project_root_with_markers(&canon, &config.markers.additional)
         {
             return Ok(root.canonicalize().unwrap_or(root));
         }
@@ -217,7 +218,10 @@ pub fn run_checkouts(
             for rec in records {
                 let pref = if rec.preferred { "* " } else { "  " };
                 let missing = if rec.exists { "" } else { " [missing]" };
-                println!("{}{}\t{}\t{}{}", pref, rec.name, rec.role, rec.path, missing);
+                println!(
+                    "{}{}\t{}\t{}{}",
+                    pref, rec.name, rec.role, rec.path, missing
+                );
             }
             Ok(())
         }

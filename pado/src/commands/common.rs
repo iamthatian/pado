@@ -49,6 +49,30 @@ pub fn try_current_root(config: &GlobalConfig) -> Option<PathBuf> {
         .and_then(|cwd| libpado::find_project_root_with_markers(&cwd, &markers).ok())
 }
 
+/// Removes items whose path is strictly nested inside another item's root path,
+/// avoiding duplicate operations across a workspace root and its nested subprojects.
+pub fn deduplicate_nested_roots<T, F>(mut items: Vec<T>, path_of: F) -> Vec<T>
+where
+    F: Fn(&T) -> &std::path::Path,
+{
+    items.sort_by_key(|item| {
+        let p = path_of(item);
+        (p.components().count(), p.to_path_buf())
+    });
+
+    let mut kept: Vec<T> = Vec::with_capacity(items.len());
+    for item in items {
+        let p = path_of(&item);
+        let is_nested = kept
+            .iter()
+            .any(|parent| p != path_of(parent) && p.starts_with(path_of(parent)));
+        if !is_nested {
+            kept.push(item);
+        }
+    }
+    kept
+}
+
 /// Configuration for invoking `fzf` with captured stdout.
 #[derive(Debug, Default)]
 pub struct FzfOptions<'a> {

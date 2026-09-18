@@ -52,14 +52,11 @@ pub fn run_list(args: ListCliArgs) -> Result<()> {
         .context("failed to load project list")?;
 
     let now = Utc::now();
-    let sort_order_str = args
-        .sort_by
-        .as_deref()
-        .unwrap_or(if args.starred {
-            "time"
-        } else {
-            config.defaults.sort_order.as_str()
-        });
+    let sort_order_str = args.sort_by.as_deref().unwrap_or(if args.starred {
+        "time"
+    } else {
+        config.defaults.sort_order.as_str()
+    });
     let order = SortOrder::from_str_lossy(sort_order_str);
 
     let filter = ProjectFilter {

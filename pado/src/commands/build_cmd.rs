@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::ffi::OsString;
 use std::process::Command;
 
-use super::common::{SilentExit, check_status, resolve_current_root};
+use super::common::{SilentExit, check_status, deduplicate_nested_roots, resolve_current_root};
 use super::output::{
     OUTPUT_SCHEMA_VERSION, OutputFormat, resolve_output_format, write_json, write_jsonl,
     write_tsv_rows,
@@ -85,9 +85,11 @@ pub fn run_actions(workspace: bool, format: Option<OutputFormat>, json: bool) ->
     match fmt {
         OutputFormat::Json => write_json(&records),
         OutputFormat::Jsonl => write_jsonl(records),
-        OutputFormat::Tsv => write_tsv_rows(records.into_iter().map(|r| {
-            vec![r.name, r.command, r.cwd, r.source, r.mode]
-        })),
+        OutputFormat::Tsv => write_tsv_rows(
+            records
+                .into_iter()
+                .map(|r| vec![r.name, r.command, r.cwd, r.source, r.mode]),
+        ),
         OutputFormat::Text => {
             if records.is_empty() {
                 eprintln!("No commands detected for {}", root.display());
@@ -230,45 +232,138 @@ pub fn run_exec(command: String) -> Result<()> {
     }
 }
 
-pub fn run_exec_all(command: Vec<String>, tag: Option<String>) -> Result<()> {
-    if command.is_empty() {
+pub struct ExecAllCliArgs {
+    pub command: Vec<String>,
+    pub tags: Vec<String>,
+    pub project_type: Option<String>,
+    pub starred: bool,
+    pub checkouts: bool,
+    pub dry_run: bool,
+    pub shell: bool,
+}
+
+pub fn run_exec_all(args: ExecAllCliArgs) -> Result<()> {
+    if args.command.is_empty() {
         eprintln!("No command specified");
         return Err(SilentExit(1).into());
     }
 
-    let list = pado::load_project_list().context("failed to load project list")?;
+    let store = pado::default_project_store().context("failed to resolve project store")?;
+    let registry = store
+        .load_readonly()
+        .context("failed to load project list")?;
 
-    let projects: Vec<_> = list
-        .get_projects()
-        .into_iter()
-        .filter(|project| match tag {
-            Some(ref filter_tag) => project.project_type.eq_ignore_ascii_case(filter_tag),
-            None => true,
-        })
-        .collect();
-    let cmd = command.join(" ");
+    let filter = libpado::ProjectFilter {
+        exclude: None,
+        project_type: args.project_type,
+        tags: args.tags,
+        starred_only: args.starred,
+    };
+    let now = chrono::Utc::now();
 
-    println!("Executing '{}' in {} project(s)...\n", cmd, projects.len());
+    let raw_targets: Vec<(String, std::path::PathBuf)> = if args.checkouts {
+        registry
+            .filter(&filter, libpado::SortOrder::Name, now)
+            .into_iter()
+            .map(|p| (p.name.clone(), p.path.clone()))
+            .collect()
+    } else {
+        registry
+            .logical_projects(&filter, libpado::SortOrder::Name, now)
+            .into_iter()
+            .map(|v| (v.name, v.preferred.path.clone()))
+            .collect()
+    };
 
-    for project in projects {
-        println!("==> {} ({})", project.name, project.path.display());
+    let targets = deduplicate_nested_roots(raw_targets, |(_, p)| p.as_path());
 
-        if !project.path.exists() {
+    let display_cmd = if args.shell {
+        args.command.join(" ")
+    } else {
+        Invocation::direct(&args.command[0], &args.command[1..]).display_command()
+    };
+
+    if targets.is_empty() {
+        eprintln!("No matching projects found.");
+        return Ok(());
+    }
+
+    if args.dry_run {
+        println!(
+            "[dry-run] Would execute '{}' in {} project(s):",
+            display_cmd,
+            targets.len()
+        );
+        for (name, path) in &targets {
+            let missing = if path.exists() { "" } else { " [missing]" };
+            println!(
+                "  {} ({}){} -> {}",
+                name,
+                path.display(),
+                missing,
+                display_cmd
+            );
+        }
+        return Ok(());
+    }
+
+    println!(
+        "Executing '{}' in {} project(s)...\n",
+        display_cmd,
+        targets.len()
+    );
+
+    let mut failed_projects: Vec<(String, String)> = Vec::new();
+    let mut skipped = 0usize;
+
+    for (name, path) in &targets {
+        println!("==> {} ({})", name, path.display());
+
+        if !path.exists() {
             println!("    ! Skipped (directory does not exist)\n");
+            skipped += 1;
             continue;
         }
 
-        let status = Command::new("sh")
-            .arg("-c")
-            .arg(&cmd)
-            .current_dir(&project.path)
-            .status();
+        let status = if args.shell {
+            Command::new("sh")
+                .arg("-c")
+                .arg(args.command.join(" "))
+                .current_dir(path)
+                .status()
+        } else {
+            Command::new(&args.command[0])
+                .args(&args.command[1..])
+                .current_dir(path)
+                .status()
+        };
 
         match status {
             Ok(s) if s.success() => println!("    ✓ Success\n"),
-            Ok(s) => println!("    ✗ Failed with code {:?}\n", s.code()),
-            Err(e) => println!("    ✗ Error: {}\n", e),
+            Ok(s) => {
+                let code_desc = s
+                    .code()
+                    .map(|c| format!("exit code {c}"))
+                    .unwrap_or_else(|| "terminated by signal".to_string());
+                eprintln!("    ✗ Failed ({code_desc})\n");
+                failed_projects.push((name.clone(), code_desc));
+            }
+            Err(e) => {
+                eprintln!("    ✗ Error: {e}\n");
+                failed_projects.push((name.clone(), e.to_string()));
+            }
         }
     }
+
+    if !failed_projects.is_empty() {
+        eprintln!(
+            "Summary: {} failed, {} skipped, {} total.",
+            failed_projects.len(),
+            skipped,
+            targets.len()
+        );
+        return Err(SilentExit(1).into());
+    }
+
     Ok(())
 }

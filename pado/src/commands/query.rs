@@ -35,9 +35,7 @@ pub fn run_query(args: QueryCliArgs) -> Result<()> {
         .load_readonly()
         .context("failed to load project list")?;
 
-    let exclude = args
-        .exclude
-        .map(|p| p.canonicalize().unwrap_or(p));
+    let exclude = args.exclude.map(|p| p.canonicalize().unwrap_or(p));
 
     let opts = QueryOptions {
         keywords: args.keywords.clone(),

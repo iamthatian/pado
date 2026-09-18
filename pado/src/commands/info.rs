@@ -129,9 +129,7 @@ pub fn run_inspect(
     let record = InspectRecord {
         schema_version: OUTPUT_SCHEMA_VERSION,
         root: info.root.to_string_lossy().into_owned(),
-        package_root: roots
-            .package_root
-            .map(|p| p.to_string_lossy().into_owned()),
+        package_root: roots.package_root.map(|p| p.to_string_lossy().into_owned()),
         workspace_root: roots
             .workspace_root
             .map(|p| p.to_string_lossy().into_owned()),
