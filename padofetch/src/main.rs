@@ -9,7 +9,10 @@ mod commands;
 mod utils;
 
 use cli::{Cli, Commands};
-use commands::{InfoOptions, SilentExit, run_deps, run_health, run_info, run_outdated};
+use commands::{
+    InfoOptions, SilentExit, StatusCliOptions, run_deps, run_health, run_info, run_outdated,
+    run_status,
+};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -32,6 +35,24 @@ fn main() -> ExitCode {
         Commands::Health => run_health(),
         Commands::Deps => run_deps(),
         Commands::Outdated => run_outdated(),
+        Commands::Status {
+            all,
+            tags,
+            project_type,
+            starred,
+            checkouts,
+            upstream,
+        } => run_status(StatusCliOptions {
+            all,
+            tags,
+            project_type,
+            starred,
+            checkouts,
+            untracked: cli.untracked || cli.full,
+            upstream: upstream || cli.full,
+            json: cli.json,
+            workspace: cli.workspace,
+        }),
     };
 
     match result {

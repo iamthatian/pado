@@ -15,10 +15,11 @@ name = "padofetch"
 path = "src/main.rs"
 
 [dependencies]
-libpado = { version = "0.1.0", path = "../libpado", features = ["config", "vcs-git"] }
+libpado = { version = "0.1.0", path = "../libpado", features = ["config", "persistence-json", "vcs-git"] }
 anyhow.workspace = true
 clap.workspace = true
 chrono.workspace = true
+dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

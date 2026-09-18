@@ -69,4 +69,25 @@ pub enum Commands {
     Health,
     Deps,
     Outdated,
+    /// Show lightweight VCS status across the current project or tracked projects
+    Status {
+        /// Inspect all tracked projects
+        #[arg(long)]
+        all: bool,
+        /// Filter tracked projects by tag
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        /// Filter tracked projects by type
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        /// Filter tracked projects to starred only
+        #[arg(long)]
+        starred: bool,
+        /// Include all physical checkouts rather than grouping logical projects
+        #[arg(long)]
+        checkouts: bool,
+        /// Check local upstream ahead/behind divergence (never touches network)
+        #[arg(long)]
+        upstream: bool,
+    },
 }
