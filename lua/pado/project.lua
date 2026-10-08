@@ -186,7 +186,8 @@ function M.refresh_type(root, cb)
   end
 end
 
----Parse `[commands]` table from `<root>/.pado.toml`.
+---Resolve project commands using `pado actions --format json` when available,
+---falling back to lightweight `.pado.toml` parsing if the CLI is absent.
 ---@param root? string
 ---@return table<string, string>
 function M.read_pado_toml(root)
@@ -194,6 +195,20 @@ function M.read_pado_toml(root)
   if not root then
     return {}
   end
+
+  if cli.is_available() then
+    local resolved = cli.actions_sync(root)
+    if #resolved > 0 then
+      local commands = {}
+      for _, item in ipairs(resolved) do
+        if type(item.name) == "string" and type(item.command) == "string" and item.source == ".pado.toml" then
+          commands[item.name] = item.command
+        end
+      end
+      return commands
+    end
+  end
+
   local path = vim.fs.joinpath(root, ".pado.toml")
   if vim.fn.filereadable(path) ~= 1 then
     return {}

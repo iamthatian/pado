@@ -65,50 +65,6 @@ function M.is_available()
   return M.pado_bin() ~= nil
 end
 
----Parse ISO-8601 UTC timestamp like "2026-12-22T05:17:00.123456Z" into epoch seconds.
----@param iso? string
----@return integer
-local function parse_iso8601(iso)
-  if type(iso) ~= "string" then
-    return 0
-  end
-  local y, m, d, H, Min, S = iso:match("^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)")
-  if not y then
-    return 0
-  end
-  local t = os.time({
-    year = tonumber(y),
-    month = tonumber(m),
-    day = tonumber(d),
-    hour = tonumber(H),
-    min = tonumber(Min),
-    sec = tonumber(S),
-  })
-  return t or 0
-end
-
----Mirror pado's zoxide-style frecency score in Lua for consistent sorting.
----@param p PadoProject
----@param now_epoch integer
----@return number
-local function compute_frecency(p, now_epoch)
-  local base_rank = (p.rank and p.rank > 0) and p.rank or math.max(p.access_count or 1, 1)
-  local last = parse_iso8601(p.last_accessed)
-  local age = math.max(0, now_epoch - last)
-  local recency
-  if age < 3600 then
-    recency = 4.0
-  elseif age < 86400 then
-    recency = 2.0
-  elseif age < 604800 then
-    recency = 0.5
-  else
-    recency = 0.25
-  end
-  local star_bonus = p.starred and 1.5 or 1.0
-  return base_rank * recency * star_bonus
-end
-
 ---@param args string[]
 ---@param opts? { cwd?: string, bin?: string }
 ---@param cb fun(ok: boolean, stdout: string, stderr: string, code: integer)
@@ -156,11 +112,11 @@ function M.run_sync(args, opts)
   return res.code == 0, res.stdout or "", res.stderr or "", res.code or 1
 end
 
----@param opts? { starred?: boolean, project_type?: string, sort_by?: string, recent?: boolean }
+---@param opts? { starred?: boolean, project_type?: string, tag?: string, checkouts?: boolean, sort_by?: string, recent?: boolean }
 ---@param cb fun(projects: PadoProject[], err?: string)
 function M.list(opts, cb)
   opts = opts or {}
-  local args = { "list", "--json" }
+  local args = { "list", "--format", "json" }
   if opts.starred then
     table.insert(args, "--starred")
   end
@@ -168,9 +124,17 @@ function M.list(opts, cb)
     table.insert(args, "--type")
     table.insert(args, opts.project_type)
   end
-  if opts.sort_by and opts.sort_by ~= "" then
+  if opts.tag and opts.tag ~= "" then
+    table.insert(args, "--tag")
+    table.insert(args, opts.tag)
+  end
+  if opts.checkouts then
+    table.insert(args, "--checkouts")
+  end
+  local sort_mode = opts.recent and "time" or opts.sort_by
+  if sort_mode and sort_mode ~= "" then
     table.insert(args, "--sort-by")
-    table.insert(args, opts.sort_by)
+    table.insert(args, sort_mode)
   end
 
   M.run(args, {}, function(ok, stdout, stderr)
@@ -193,13 +157,7 @@ function M.list(opts, cb)
 
     ---@type PadoProject[]
     local projects = {}
-    if type(data.projects) == "table" then
-      for _, p in pairs(data.projects) do
-        if type(p) == "table" and type(p.path) == "string" then
-          table.insert(projects, p)
-        end
-      end
-    elseif vim.islist(data) then
+    if vim.islist(data) then
       for _, p in ipairs(data) do
         if type(p) == "table" and type(p.path) == "string" then
           table.insert(projects, p)
@@ -207,33 +165,83 @@ function M.list(opts, cb)
       end
     end
 
-    local now = os.time()
-    for _, p in ipairs(projects) do
-      p.score = compute_frecency(p, now)
-    end
-
-    local sort_mode = opts.recent and "time" or opts.sort_by or "frecency"
-    table.sort(projects, function(a, b)
-      if sort_mode == "name" then
-        return (a.name or "") < (b.name or "")
-      elseif sort_mode == "time" then
-        return parse_iso8601(a.last_accessed) > parse_iso8601(b.last_accessed)
-      elseif sort_mode == "access" or sort_mode == "frequency" then
-        local ca, cb_count = a.access_count or 0, b.access_count or 0
-        if ca ~= cb_count then
-          return ca > cb_count
-        end
-        return parse_iso8601(a.last_accessed) > parse_iso8601(b.last_accessed)
-      else
-        local sa, sb = a.score or 0, b.score or 0
-        if sa ~= sb then
-          return sa > sb
-        end
-        return parse_iso8601(a.last_accessed) > parse_iso8601(b.last_accessed)
-      end
-    end)
-
     cb(projects, nil)
+  end)
+end
+
+---@param dir string
+---@param cb fun(actions: table[], err?: string)
+function M.actions(dir, cb)
+  M.run({ "actions", "--format", "json" }, { cwd = dir }, function(ok, stdout, stderr)
+    if not ok then
+      cb({}, stderr ~= "" and stderr or "pado actions failed")
+      return
+    end
+    local trimmed = vim.trim(stdout)
+    if trimmed == "" then
+      cb({}, nil)
+      return
+    end
+    local decoded_ok, data = pcall(vim.json.decode, trimmed)
+    if not decoded_ok or not vim.islist(data) then
+      cb({}, "failed to decode pado actions JSON")
+      return
+    end
+    cb(data, nil)
+  end)
+end
+
+---@param dir string
+---@return table[]
+function M.actions_sync(dir)
+  local ok, stdout = M.run_sync({ "actions", "--format", "json" }, { cwd = dir, timeout = 1500 })
+  if not ok then
+    return {}
+  end
+  local trimmed = vim.trim(stdout)
+  if trimmed == "" then
+    return {}
+  end
+  local decoded_ok, data = pcall(vim.json.decode, trimmed)
+  if not decoded_ok or not vim.islist(data) then
+    return {}
+  end
+  return data
+end
+
+---@param dir string
+---@param opts? { keyword?: string, all?: boolean, tag?: string }
+---@param cb fun(matches: table[], err?: string)
+function M.todo(dir, opts, cb)
+  opts = opts or {}
+  local args = { "todo", "--format", "json" }
+  if opts.keyword and opts.keyword ~= "" then
+    table.insert(args, "--keyword")
+    table.insert(args, opts.keyword)
+  end
+  if opts.all then
+    table.insert(args, "--all")
+  end
+  if opts.tag and opts.tag ~= "" then
+    table.insert(args, "--tag")
+    table.insert(args, opts.tag)
+  end
+  M.run(args, { cwd = dir }, function(ok, stdout, stderr)
+    if not ok then
+      cb({}, stderr ~= "" and stderr or "pado todo failed")
+      return
+    end
+    local trimmed = vim.trim(stdout)
+    if trimmed == "" then
+      cb({}, nil)
+      return
+    end
+    local decoded_ok, data = pcall(vim.json.decode, trimmed)
+    if not decoded_ok or not vim.islist(data) then
+      cb({}, "failed to decode pado todo JSON")
+      return
+    end
+    cb(data, nil)
   end)
 end
 
