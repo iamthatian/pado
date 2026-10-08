@@ -33,16 +33,12 @@ pub struct HealthReport {
 impl HealthReport {
     /// Returns checks with [`HealthStatus::Ok`].
     pub fn ok_checks(&self) -> impl Iterator<Item = &HealthCheck> {
-        self.checks
-            .iter()
-            .filter(|c| c.status == HealthStatus::Ok)
+        self.checks.iter().filter(|c| c.status == HealthStatus::Ok)
     }
 
     /// Returns checks with [`HealthStatus::Warning`] or [`HealthStatus::Error`].
     pub fn issues(&self) -> impl Iterator<Item = &HealthCheck> {
-        self.checks
-            .iter()
-            .filter(|c| c.status != HealthStatus::Ok)
+        self.checks.iter().filter(|c| c.status != HealthStatus::Ok)
     }
 
     /// Returns `true` when no warnings or errors were recorded.

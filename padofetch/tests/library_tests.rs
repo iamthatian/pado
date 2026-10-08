@@ -15,7 +15,11 @@ fn test_padofetch_library_stats_health_and_dependencies() {
         "[package]\nname = \"demo-rust\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1.0\"\nanyhow = \"1.0\"\n",
     )
     .unwrap();
-    fs::write(root.join("src/main.rs"), "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+    fs::write(
+        root.join("src/main.rs"),
+        "fn main() {\n    println!(\"hi\");\n}\n",
+    )
+    .unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
     fs::write(root.join("README.md"), "# Demo\n").unwrap();
     fs::write(root.join("LICENSE"), "MIT\n").unwrap();
@@ -41,5 +45,10 @@ fn test_padofetch_library_stats_health_and_dependencies() {
     assert_eq!(deps.sections.len(), 1);
     assert_eq!(deps.sections[0].source, DependencySource::CargoToml);
     assert!(deps.sections[0].entries.iter().any(|e| e.contains("serde")));
-    assert!(deps.sections[0].entries.iter().any(|e| e.contains("anyhow")));
+    assert!(
+        deps.sections[0]
+            .entries
+            .iter()
+            .any(|e| e.contains("anyhow"))
+    );
 }

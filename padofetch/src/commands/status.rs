@@ -115,7 +115,11 @@ pub fn run_status(opts: StatusCliOptions) -> Result<()> {
 
         match inspect_vcs_status(&path, vcs_opts) {
             Ok(Some(report)) => {
-                let status_label = match (report.has_conflicts, report.tracked_dirty, report.has_untracked) {
+                let status_label = match (
+                    report.has_conflicts,
+                    report.tracked_dirty,
+                    report.has_untracked,
+                ) {
                     (CheckState::Known(true), _, _) => "Conflict",
                     (_, CheckState::Known(true), _) => "Modified",
                     (_, _, CheckState::Known(true)) => "Untracked",
@@ -164,7 +168,14 @@ pub fn run_status(opts: StatusCliOptions) -> Result<()> {
         return Ok(());
     }
 
-    println!("{:<20} {:<12} {:<24} {:<10} {}", "Project", "VCS", "Revision", "Status", if opts.upstream { "Upstream" } else { "" });
+    println!(
+        "{:<20} {:<12} {:<24} {:<10} {}",
+        "Project",
+        "VCS",
+        "Revision",
+        "Status",
+        if opts.upstream { "Upstream" } else { "" }
+    );
     for row in rows {
         let up = match row.upstream {
             CheckState::Known(d) => format!("+{} -{}", d.ahead, d.behind),
