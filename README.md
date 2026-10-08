@@ -6,9 +6,12 @@ Pado (`pado`) is a fast, frecency-ranked project navigator inspired by Emacs Pro
 
 - **Frecency-ranked jumping (`p` / `pi` / `pado query`)**: Multi-keyword ordered matching, smart-case sensitivity, basename weighting, and `zoxide`-style rank aging.
 - **Automatic `cd` tracking**: Hooks into `zsh`, `bash`, `fish`, `nushell`, and `powershell` via `eval "$(pado init zsh)"` to learn projects as you work.
-- **Project root & ecosystem detection (`libpado`)**: Recognizes dozens of ecosystems (Rust, Node, Python, Go, Java, .NET, Swift, Zig, Nix, Terraform, and more) plus custom markers.
-- **Zero-config build, test, and run (`pado build` / `pado test` / `pado run`)**: Autodetects your build system or honors `.pado.toml` overrides.
-- **Project insights (`padofetch`)**: Language statistics (`tokei`), Git contributor summaries (`gix`), project health checks, dependency listings, and outdated package audits.
+- **Project root, workspace & ecosystem detection (`libpado`)**: Recognizes dozens of ecosystems (Rust, Node, Python, Go, Java, .NET, Swift, Zig, Nix, Terraform, and more), Cargo/npm/yarn/pnpm workspace manifests, and user-defined `[project_types.*]` rules.
+- **Worktree & checkout awareness**: Groups Git linked worktrees under their logical project, supports project aliases (`pado alias`) and preferred checkouts (`pado checkouts`), and dampens temporary worktree rankings.
+- **Composable machine-readable output**: Every query-oriented command supports `--format text|json|jsonl|tsv|path` and `--null` for safe `xargs -0`, `jq`, and editor pipelines.
+- **Zero-config build, test, run & command inspection (`pado actions` / `pado action resolve` / `pado build`)**: Autodetects build systems, resolves `.pado.toml` and custom-type commands without executing them, and runs them safely.
+- **Configurable search presets & annotations (`pado todo` / `pado search --preset`)**: Deterministic ripgrep-backed annotation and custom regex preset search across one or many projects.
+- **Project insights (`padofetch`)**: Language statistics (`tokei`), Git/VCS status (`padofetch status`), project health checks, dependency listings, and outdated package audits.
 - **Migrations & diagnostics**: `pado import --from zoxide|projectile`, `pado doctor`, and shell completions (`pado completions <shell>`).
 
 ## Installation
@@ -73,6 +76,11 @@ cargo install --path padofetch
    pado query api --list --score     # inspect ranked matches and frecency scores
    pado list --verbose --score       # detailed table of tracked projects
    pado list --starred --type rust   # filter by favorite and detected type
+   pado list --tag graphics          # filter by project tag
+   pado list --checkouts             # show all physical checkouts/worktrees
+   pado tag add doodle graphics      # tag a project (also `tag remove`, `tag list`)
+   pado alias engine doodle          # create a project alias (`pado query engine`)
+   pado checkouts naru               # list Git worktrees & tracked checkouts (--prefer <path>)
    pado star [PATH]                  # toggle favorites (--unstar to remove star)
    pado switch [--recent|--starred]  # interactive switcher via fzf
    pado discover ~/Code --depth 3    # recursively discover and register projects
@@ -86,36 +94,68 @@ cargo install --path padofetch
 
 Run these from anywhere inside a project:
 
-- `pado type` – print detected project type(s).
-- `pado files [--pattern "*.rs"]` – list project files respecting `.gitignore`.
+- `pado inspect [PATH] [--format text|json]` – inspect package, workspace, and repo roots, declared workspace members, and VCS metadata.
+- `pado type` – print detected project type(s) (honoring `.pado.toml` and `[project_types.*]`).
+- `pado files [--pattern "*.rs"] [--all|--tag <tag>|--type <type>] [--format ... --null]` – list project files respecting `.gitignore`.
 - `pado find <pattern> [--print]` – filter project files into `fzf` (or stdout with `--print`).
-- `pado search <query>` – run ripgrep (`rg`) from the project root.
+- `pado search [query] [--preset <name>] [--all|--tag <tag>] [--format ...]` – run ripgrep (`rg`) or a named search preset.
+- `pado todo [--keyword FIXME] [--all|--tag <tag>] [--format text|json|jsonl|tsv|path --null]` – shorthand for `pado search --preset todo`.
 - `pado tree` – display the directory tree from the project root.
 - `padofetch info [--json] [--ascii <lang>|--no-ascii] [--no-color]` / `padoinfo` – Neofetch-style project overview with language ASCII art, `tokei` language bars, and Git branch/contributor stats.
+- `padofetch status [--all|--tag <tag>|--type <type>] [--upstream] [--json]` – lightweight multi-project VCS status table (branch/revision, clean/modified/conflict state, local upstream divergence).
 - `padofetch health` / `padohealth` – check `.gitignore`, README, LICENSE, lockfiles, and environments.
 - `padofetch deps` / `padodeps` – summarize project dependencies.
 - `padofetch outdated` / `padooutdated` – run the ecosystem's outdated-dependency check.
+
+## Composable Unix pipelines
+
+Every query-oriented command supports `--format text|json|jsonl|tsv|path` and `--null` (NUL-delimited paths):
+
+```bash
+# Run a tool across all Rust projects safely
+pado list --type rust --format path --null |
+  xargs -0 -I '{}' cargo check --manifest-path '{}/Cargo.toml'
+
+# Search across tagged projects
+pado list --tag graphics --format path --null | xargs -0 rg "glyph"
+
+# Count TODO/FIXME annotations by keyword
+pado todo --all --format jsonl | jq -r '.keyword' | sort | uniq -c
+
+# Open annotation matches in fzf
+pado todo --format tsv | fzf
+```
 
 ## Build, test, and run automation
 
 `pado build`, `pado test`, and `pado run` autodetect your build system (Rust, Node/npm/yarn/pnpm/bun, Python/uv/poetry/pip, Go, Java Maven/Gradle, Scala sbt, Elixir mix, Swift, .NET, Haskell stack/cabal, OCaml dune, Zig, Terraform, Nix, C/C++ CMake/Make) and forward any extra arguments:
 
 ```bash
+pado actions --format json        # list discovered project commands without executing
+pado action resolve verify --json # resolve a single command with provenance & cwd
 pado build --release
 pado test -- --nocapture
 pado run
 pado exec <name>                  # run a custom command from .pado.toml
-pado exec-all git status -s --tag rust
+pado exec-all --tag graphics --dry-run -- git status -s
+pado exec-all --type rust -- cargo check
 ```
 
 ### Project-specific overrides (`.pado.toml`)
 
 ```toml
+language = "rust"
+workspace = true
+workspace_members = ["crates/*"]
+
 [commands]
 build = "cargo build --release"
 test = "cargo test --all-features"
 run = "cargo run"
 lint = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[search.presets.todo]
+keywords = ["TODO", "FIXME", "SAFETY", "SECURITY"]
 ```
 
 ## Configuration & environment variables
@@ -128,7 +168,7 @@ pado config --show   # dump effective defaults/configuration
 pado config --edit   # open in $EDITOR
 ```
 
-Example `config.toml`:
+Example `config.toml` (see [doc/config.example.toml](doc/config.example.toml) for the full reference including custom `[project_types.*]` and `[search.presets.*]`):
 
 ```toml
 [markers]

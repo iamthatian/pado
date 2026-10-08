@@ -18,10 +18,22 @@ jobs:
     - uses: actions/checkout@v4
     - name: Check code formatting
       run: cargo fmt --all -- --check
-    - name: Run clippy
-      run: cargo clippy --workspace --all-targets -- -D warnings
+    - name: Run clippy (default and all features)
+      run: |
+        cargo clippy --workspace --all-targets -- -D warnings
+        cargo clippy -p libpado --no-default-features --all-targets -- -D warnings
+        cargo clippy --workspace --all-targets --all-features -- -D warnings
+    - name: Verify libpado feature matrix and downstream consumer
+      run: |
+        cargo test -p libpado --no-default-features --verbose
+        cargo test -p libpado --features config --verbose
+        cargo test -p libpado --features registry --verbose
+        cargo test -p libpado --features persistence-json --verbose
+        cargo test -p libpado --features vcs-git --verbose
+        cargo test -p libpado --all-features --verbose
+        cargo run -p libpado --features "config,persistence-json" --example embedder_workflow
     - name: Build
       run: cargo build --workspace --verbose
-    - name: Run tests
+    - name: Run workspace tests
       run: cargo test --workspace --verbose
 
