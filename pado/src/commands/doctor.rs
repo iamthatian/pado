@@ -1,5 +1,5 @@
 use anyhow::Result;
-use pado::{GlobalConfig, get_global_config_path, get_project_list_path, load_project_list};
+use pado::{GlobalConfig, get_global_config_path, get_project_list_path};
 use std::env;
 use std::path::Path;
 
@@ -61,22 +61,25 @@ pub fn run_doctor() -> Result<()> {
     }
 
     match get_project_list_path() {
-        Ok(data_path) => match load_project_list() {
-            Ok(list) => {
-                let total = list.projects.len();
-                let stale = list.projects.values().filter(|p| !p.path.exists()).count();
+        Ok(data_path) => match pado::default_project_store().and_then(|s| s.load_readonly()) {
+            Ok(registry) => {
+                let total = registry.len();
+                let aliases = registry.aliases().len();
+                let stale = registry.values().filter(|p| !p.path.exists()).count();
                 if stale > 0 {
                     println!(
-                        "[WARN] Data store {}: {} project(s), {} stale (run `pado cleanup`)",
+                        "[WARN] Data store {}: {} checkout(s), {} alias(es), {} stale (run `pado cleanup`)",
                         data_path.display(),
                         total,
+                        aliases,
                         stale
                     );
                 } else {
                     println!(
-                        "[OK]   Data store {}: {} project(s), 0 stale",
+                        "[OK]   Data store {}: {} checkout(s), {} alias(es), 0 stale",
                         data_path.display(),
-                        total
+                        total,
+                        aliases
                     );
                 }
             }

@@ -1,4 +1,4 @@
-.TH PADO-CONFIG 5 "2025" "pado 0.1.0" "File Formats"
+.TH PADO-CONFIG 5 "2026" "pado 0.1.0" "File Formats"
 .SH NAME
 pado-config \- configuration file for pado
 .SH SYNOPSIS
@@ -75,6 +75,31 @@ Behavioral settings.
 auto_star_on_add = false              # auto-star new projects
 auto_add_on_cd = true                 # auto-add on pado access
 require_confirmation_on_clear = true  # confirm pado clear
+exclude_dirs = ["~/scratch"]          # paths or globs to ignore
+.fi
+.RE
+.SS [project_types.<name>]
+User-defined project type rules with globset markers and optional default commands. Set \fBenabled = false\fR to disable a built-in project type.
+.PP
+.RS
+.nf
+[project_types.jai]
+markers = ["build.jai", "*.jai"]
+
+[project_types.jai.commands]
+build = "jai build.jai"
+.fi
+.RE
+.SS [search.presets.<name>]
+Configurable ripgrep search presets. The built-in \fBtodo\fR preset can be customized here or overridden per project in \fB.pado.toml\fR.
+.PP
+.RS
+.nf
+[search.presets.todo]
+keywords = ["TODO", "FIXME", "BUG", "HACK", "XXX", "NOTE"]
+case_sensitive = true
+pattern = '\\b(?P<keyword>{keywords})(?:\\([^()\\r\\n]+\\))?[ \\t]*:'
+exclude = ["**/vendor/**"]
 .fi
 .RE
 .SH EXAMPLES

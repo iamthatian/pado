@@ -1,4 +1,4 @@
-.TH PADO 1 "2025" "pado 0.1.0" "User Commands"
+.TH PADO 1 "2026" "pado 0.1.0" "User Commands"
 .SH NAME
 pado \- find project root and perform project-aware operations
 .SH SYNOPSIS
@@ -13,6 +13,9 @@ When run without arguments,
 prints the project root directory of the current working directory.
 .SH OPTIONS
 .TP
+.B \-w, \-\-workspace
+Resolve enclosing workspace/monorepo root
+.TP
 .B \-h, \-\-help
 Print help information
 .TP
@@ -26,36 +29,42 @@ Run tree command from project root
 .TP
 .B init
 Output shell integration script (auto-detects shell from $SHELL)
-.SS FILE OPERATIONS
+.SS FILE OPERATIONS & SEARCH
 .TP
-.B files [\-p|\-\-pattern PATTERN]
-List all project files (respects .gitignore)
+.B files [\-p|\-\-pattern PATTERN] [\-\-all] [\-\-tag TAG] [\-t|\-\-type TYPE] [\-\-starred] [\-\-checkouts] [\-\-format FMT] [\-\-null]
+List project files respecting .gitignore (single project or selected projects)
 .TP
 .B find PATTERN [\-\-print]
 Find files matching pattern (integrates with fzf if available)
 .TP
-.B search QUERY
-Search in project files (uses ripgrep if available)
+.B search [QUERY] [\-\-preset NAME] [\-k|\-\-keyword KW] [\-\-all] [\-\-tag TAG] [\-t|\-\-type TYPE] [\-\-starred] [\-\-format FMT] [\-\-null]
+Search project files with ripgrep or a configured search preset
+.TP
+.B todo [\-k|\-\-keyword KW] [\-\-all] [\-\-tag TAG] [\-t|\-\-type TYPE] [\-\-starred] [\-\-format FMT] [\-\-null]
+Shorthand for \fBpado search \-\-preset todo\fR (finds TODO, FIXME, BUG, HACK, XXX, NOTE annotations)
 .SS PROJECT INFORMATION
 .TP
-.B info
-Show detailed project information (languages, git stats, etc.)
+.B inspect [PATH] [\-\-format text|json|jsonl|tsv] [\-\-json]
+Inspect package root, workspace root, repo root, declared workspace members, and VCS metadata
 .TP
 .B type
-Detect and print project type
-.TP
-.B health
-Check project health (git, dependencies, README, LICENSE, etc.)
-.TP
-.B deps
-Show project dependencies
-.TP
-.B outdated
-Check for outdated dependencies
+Detect and print project type(s) (honoring .pado.toml and [project_types.*])
 .SS PROJECT MANAGEMENT
 .TP
-.B list [\-\-json] [\-v|\-\-verbose] [\-\-path] [\-\-sort\-by FIELD] [\-\-starred]
-List all known projects. Sort by: time (default), access, or name
+.B query [KEYWORDS...] [\-l|\-\-list] [\-s|\-\-score] [\-i|\-\-interactive] [\-\-tag TAG] [\-t|\-\-type TYPE] [\-\-starred] [\-\-format FMT] [\-\-null]
+Query tracked projects and aliases using frecency & multi-keyword matching
+.TP
+.B list [\-\-format FMT] [\-\-json] [\-\-path] [\-\-null] [\-v|\-\-verbose] [\-s|\-\-score] [\-\-sort\-by FIELD] [\-\-starred] [\-t|\-\-type TYPE] [\-\-tag TAG] [\-\-checkouts]
+List tracked logical projects (or physical checkouts with \fB\-\-checkouts\fR)
+.TP
+.B checkouts [PROJECT] [\-\-prefer PATH] [\-\-format FMT] [\-\-null]
+List Git worktrees and tracked checkouts for a project, or set its preferred checkout
+.TP
+.B alias [NAME TARGET] [\-\-remove NAME] [\-\-format FMT]
+Create, remove, or list project aliases
+.TP
+.B tag add|remove|list ...
+Manage tags on tracked projects
 .TP
 .B switch [\-\-recent] [\-\-starred]
 Interactive project switcher (uses fzf)
@@ -83,25 +92,28 @@ Remove missing/non-existent projects from list
 .TP
 .B discover PATH [\-d|\-\-depth N]
 Discover projects recursively in directory (default depth: 3)
-.SS BUILD/TEST/RUN
+.SS BUILD/TEST/RUN & ACTIONS
 .TP
-.B build
-Build the project (auto-detects build system or uses .pado.toml)
+.B actions [\-\-format text|json|jsonl|tsv] [\-\-json]
+List all discovered project commands without executing them
 .TP
-.B test
-Test the project (auto-detects test framework or uses .pado.toml)
+.B action resolve NAME [\-\-format text|json|jsonl|tsv] [\-\-json] [\-\- ARGS...]
+Resolve a specific command with its source, mode (direct/shell), and working directory
 .TP
-.B run
-Run the project (auto-detects run command or uses .pado.toml)
+.B build [ARGS...]
+Build the project (auto-detects build system, [project_types.*], or .pado.toml)
 .TP
-.B compile
-Alias for build
+.B test [ARGS...]
+Test the project (auto-detects test framework, [project_types.*], or .pado.toml)
+.TP
+.B run [ARGS...]
+Run the project (auto-detects run command, [project_types.*], or .pado.toml)
 .TP
 .B exec COMMAND
 Execute a custom command from .pado.toml
 .TP
-.B exec\-all [\-\-tag TYPE] COMMAND...
-Execute command in all tracked projects
+.B exec\-all [\-\-tag TAG] [\-t|\-\-type TYPE] [\-\-starred] [\-\-checkouts] [\-\-dry\-run] [\-\-shell] \-\- COMMAND...
+Execute command directly across selected projects (use \fB\-\-shell\fR for shell evaluation)
 .SS SHELL INTEGRATION
 .TP
 .B init [SHELL] [\-\-cmd NAME] [\-\-no\-cmd] [\-\-hook MODE]

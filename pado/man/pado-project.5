@@ -1,4 +1,4 @@
-.TH PADO-PROJECT 5 "2025" "pado 0.1.0" "File Formats"
+.TH PADO-PROJECT 5 "2026" "pado 0.1.0" "File Formats"
 .SH NAME
 pado-project \- project-specific configuration for pado
 .SH SYNOPSIS
@@ -9,6 +9,16 @@ The
 .B .pado.toml
 file allows projects to define custom commands for build, test, run, and other operations. This file is optional and resides in the project root directory.
 .SH FORMAT
+.SS Top-level fields
+.PP
+.RS
+.nf
+language = "jai"                           # explicit primary language override
+workspace = true                           # force workspace classification (or false to disable)
+workspace_members = ["crates/*", "apps/*"] # explicit workspace member globs
+workspace_exclude = ["crates/experimental"]
+.fi
+.RE
 .SS [commands]
 Custom commands that override or supplement auto-detected build systems.
 .PP
@@ -39,6 +49,18 @@ Runs the "run" command if defined, otherwise auto-detects
 .TP
 .B pado exec COMMAND
 Runs any custom command (e.g., pado exec dev, pado exec deploy)
+.TP
+.B pado actions [\-\-format json]
+Lists all discovered commands (from .pado.toml, [project_types.*], and built-in defaults) without executing them
+.SS [search.presets.<name>]
+Override global search presets for this project. Specifying \fBkeywords\fR replaces the inherited list; unspecified fields inherit from global config or built-in defaults.
+.PP
+.RS
+.nf
+[search.presets.todo]
+keywords = ["TODO", "FIXME", "SAFETY", "SECURITY"]
+.fi
+.RE
 .SH EXAMPLES
 .SS Rust Project
 .RS
