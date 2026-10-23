@@ -11,12 +11,14 @@ use std::{
 
 /// Lightweight snapshot of top-level entries in a project root directory.
 ///
-/// Allows multiple detectors (project types, build system, workspace kind, health checks)
-/// to consume a single `read_dir` pass instead of issuing redundant directory scans or
-/// per-marker `stat` calls.
+/// Tracks entry names alongside file vs. directory classification in a single `read_dir`
+/// pass so multiple detectors (project boundaries, ecosystems, build systems, workspaces,
+/// health checks) avoid redundant directory scans or per-marker `stat` calls.
 #[derive(Debug, Clone, Default)]
 pub struct RootEntries {
     names: HashSet<String>,
+    files: HashSet<String>,
+    dirs: HashSet<String>,
 }
 
 impl RootEntries {
@@ -26,6 +28,8 @@ impl RootEntries {
     /// while non-symlink entries avoid extra `stat` calls.
     pub fn scan(root: &Path) -> io::Result<Self> {
         let mut names = HashSet::new();
+        let mut files = HashSet::new();
+        let mut dirs = HashSet::new();
         for entry in root.read_dir()? {
             let Ok(entry) = entry else {
                 continue;
@@ -34,18 +38,41 @@ impl RootEntries {
             let Some(name) = fname.to_str() else {
                 continue;
             };
-            if entry.file_type().map(|ft| ft.is_symlink()).unwrap_or(true) && !entry.path().exists()
-            {
-                continue;
+            let is_dir = match entry.file_type() {
+                Ok(ft) if ft.is_symlink() => match std::fs::metadata(entry.path()) {
+                    Ok(meta) => meta.is_dir(),
+                    Err(_) => continue,
+                },
+                Ok(ft) => ft.is_dir(),
+                Err(_) => match std::fs::metadata(entry.path()) {
+                    Ok(meta) => meta.is_dir(),
+                    Err(_) => continue,
+                },
+            };
+            let owned = name.to_string();
+            if is_dir {
+                dirs.insert(owned.clone());
+            } else {
+                files.insert(owned.clone());
             }
-            names.insert(name.to_string());
+            names.insert(owned);
         }
-        Ok(Self { names })
+        Ok(Self { names, files, dirs })
     }
 
     #[inline]
     pub fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
+    }
+
+    #[inline]
+    pub fn contains_file(&self, name: &str) -> bool {
+        self.files.contains(name)
+    }
+
+    #[inline]
+    pub fn contains_dir(&self, name: &str) -> bool {
+        self.dirs.contains(name)
     }
 
     #[inline]
@@ -68,6 +95,16 @@ impl RootEntries {
     /// Iterates over immediate entry names in this root directory.
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.names.iter().map(String::as_str)
+    }
+
+    /// Iterates over immediate file entry names in this root directory.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(String::as_str)
+    }
+
+    /// Iterates over immediate directory entry names in this root directory.
+    pub fn dirs(&self) -> impl Iterator<Item = &str> {
+        self.dirs.iter().map(String::as_str)
     }
 }
 
