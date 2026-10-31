@@ -1,0 +1,121 @@
+# Built-in infrastructure, container, and development environment definitions.
+
+# --- Infrastructure as Code ---
+[[detectors]]
+id = "terraform"
+category = "infrastructure"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["*.tf"]
+[detectors.commands]
+build = ["terraform", "plan"]
+test = ["terraform", "validate"]
+outdated = ["terraform", "providers", "lock", "-check"]
+
+[[detectors]]
+id = "opentofu"
+category = "infrastructure"
+root_marker = true
+priority = 82
+[detectors.match]
+any_files = ["*.tofu"]
+[detectors.commands]
+build = ["tofu", "plan"]
+test = ["tofu", "validate"]
+
+[[detectors]]
+id = "terragrunt"
+category = "infrastructure"
+root_marker = true
+priority = 82
+[detectors.match]
+any_files = ["terragrunt.hcl", ".terragrunt.hcl"]
+
+[[detectors]]
+id = "pulumi"
+category = "infrastructure"
+root_marker = true
+priority = 82
+[detectors.match]
+any_files = ["Pulumi.yaml", "Pulumi.yml"]
+
+[[detectors]]
+id = "ansible"
+category = "infrastructure"
+root_marker = false
+priority = 70
+[detectors.match]
+any_files = ["ansible.cfg", "playbook.yml", "site.yml"]
+
+[[detectors]]
+id = "helm"
+category = "infrastructure"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["Chart.yaml"]
+
+[[detectors]]
+id = "kubernetes"
+category = "infrastructure"
+root_marker = false
+priority = 70
+[detectors.match]
+any_files = ["kustomization.yaml", "kustomization.yml", "skaffold.yaml"]
+
+# --- Containers ---
+[[detectors]]
+id = "docker"
+category = "infrastructure"
+root_marker = false
+priority = 65
+[detectors.match]
+any_files = ["Dockerfile", "Containerfile"]
+
+[[detectors]]
+id = "docker-compose"
+category = "infrastructure"
+root_marker = false
+priority = 65
+[detectors.match]
+any_files = ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]
+
+[[detectors]]
+id = "devcontainer"
+category = "infrastructure"
+root_marker = false
+priority = 60
+[detectors.match]
+any_directories = [".devcontainer"]
+any_files = [".devcontainer.json"]
+
+# --- Development Environments ---
+[[detectors]]
+id = "nix"
+category = "infrastructure"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["flake.nix", "default.nix", "shell.nix"]
+[detectors.commands]
+build = ["nix", "build"]
+test = ["nix", "flake", "check"]
+run = ["nix", "run"]
+outdated = ["nix", "flake", "update", "--dry-run"]
+
+[[detectors]]
+id = "devenv"
+category = "infrastructure"
+root_marker = true
+priority = 82
+[detectors.match]
+any_files = ["devenv.nix", "devenv.yaml"]
+
+[[detectors]]
+id = "devbox"
+category = "infrastructure"
+root_marker = true
+priority = 82
+[detectors.match]
+any_files = ["devbox.json"]

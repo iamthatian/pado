@@ -1,0 +1,607 @@
+# Built-in ecosystem and package manager definitions.
+
+# --- Rust ---
+[[detectors]]
+id = "cargo"
+category = "ecosystem"
+root_marker = true
+priority = 100
+[detectors.match]
+any_files = ["Cargo.toml"]
+[detectors.commands]
+build = ["cargo", "build"]
+test = ["cargo", "test"]
+run = ["cargo", "run"]
+outdated = ["cargo", "outdated"]
+
+# --- JavaScript / TypeScript ---
+[[detectors]]
+id = "node"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["package.json"]
+
+[[detectors]]
+id = "bun"
+category = "ecosystem"
+root_marker = true
+priority = 95
+[detectors.match]
+any_files = ["bunfig.toml"]
+[detectors.commands]
+build = ["bun", "run", "build"]
+test = ["bun", "test"]
+run = ["bun", "start"]
+outdated = ["bun", "outdated"]
+
+[[detectors]]
+id = "bun-lock"
+category = "ecosystem"
+root_marker = false
+priority = 94
+[detectors.match]
+all_files = ["package.json"]
+any_files = ["bun.lock", "bun.lockb"]
+[detectors.commands]
+build = ["bun", "run", "build"]
+test = ["bun", "test"]
+run = ["bun", "start"]
+outdated = ["bun", "outdated"]
+
+[[detectors]]
+id = "pnpm"
+category = "ecosystem"
+root_marker = false
+priority = 93
+[detectors.match]
+all_files = ["package.json"]
+any_files = ["pnpm-lock.yaml", "pnpm-workspace.yaml"]
+[detectors.commands]
+build = ["pnpm", "build"]
+test = ["pnpm", "test"]
+run = ["pnpm", "start"]
+outdated = ["pnpm", "outdated"]
+
+[[detectors]]
+id = "yarn"
+category = "ecosystem"
+root_marker = false
+priority = 92
+[detectors.match]
+all_files = ["package.json"]
+any_files = ["yarn.lock", ".yarnrc.yml"]
+[detectors.commands]
+build = ["yarn", "build"]
+test = ["yarn", "test"]
+run = ["yarn", "start"]
+outdated = ["yarn", "outdated"]
+
+[[detectors]]
+id = "npm"
+category = "ecosystem"
+root_marker = false
+priority = 91
+[detectors.match]
+all_files = ["package.json"]
+not_files = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
+[detectors.commands]
+build = ["npm", "run", "build"]
+test = ["npm", "test"]
+run = ["npm", "start"]
+outdated = ["npm", "outdated"]
+
+[[detectors]]
+id = "deno"
+category = "ecosystem"
+root_marker = true
+priority = 95
+[detectors.match]
+any_files = ["deno.json", "deno.jsonc"]
+[detectors.commands]
+test = ["deno", "test"]
+run = ["deno", "task", "start"]
+
+# --- Python ---
+[[detectors]]
+id = "uv"
+category = "ecosystem"
+root_marker = false
+priority = 95
+[detectors.match]
+all_files = ["pyproject.toml"]
+any_files = ["uv.lock", "uv.toml"]
+[detectors.commands]
+build = ["uv", "build"]
+test = ["uv", "run", "pytest"]
+run = ["uv", "run", "python"]
+outdated = ["uv", "pip", "list", "--outdated"]
+
+[[detectors]]
+id = "poetry"
+category = "ecosystem"
+root_marker = false
+priority = 94
+[detectors.match]
+all_files = ["pyproject.toml"]
+manifest = [{ kind = "toml-has", file = "pyproject.toml", path = "tool.poetry" }]
+[detectors.commands]
+build = ["poetry", "build"]
+test = ["poetry", "run", "pytest"]
+run = ["poetry", "run", "python"]
+outdated = ["poetry", "show", "-o"]
+
+[[detectors]]
+id = "pdm"
+category = "ecosystem"
+root_marker = false
+priority = 93
+[detectors.match]
+all_files = ["pyproject.toml"]
+manifest = [{ kind = "toml-has", file = "pyproject.toml", path = "tool.pdm" }]
+[detectors.commands]
+build = ["pdm", "build"]
+test = ["pdm", "run", "pytest"]
+
+[[detectors]]
+id = "hatch"
+category = "ecosystem"
+root_marker = false
+priority = 92
+[detectors.match]
+all_files = ["pyproject.toml"]
+manifest = [{ kind = "toml-has", file = "pyproject.toml", path = "tool.hatch" }]
+[detectors.commands]
+build = ["hatch", "build"]
+test = ["hatch", "test"]
+
+[[detectors]]
+id = "pipenv"
+category = "ecosystem"
+root_marker = true
+priority = 91
+[detectors.match]
+any_files = ["Pipfile"]
+[detectors.commands]
+test = ["pipenv", "run", "pytest"]
+
+[[detectors]]
+id = "conda"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["environment.yml", "environment.yaml", "conda.yaml", "meta.yaml"]
+
+[[detectors]]
+id = "python"
+category = "ecosystem"
+root_marker = true
+priority = 89
+[detectors.match]
+any_files = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
+[detectors.commands]
+test = ["pytest"]
+run = ["python"]
+outdated = ["pip", "list", "--outdated"]
+
+# --- Go ---
+[[detectors]]
+id = "go"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["go.mod"]
+[detectors.commands]
+build = ["go", "build"]
+test = ["go", "test", "./..."]
+run = ["go", "run", "."]
+outdated = ["go", "list", "-u", "-m", "all"]
+
+# --- C / C++ package managers ---
+[[detectors]]
+id = "conan"
+category = "ecosystem"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["conanfile.txt", "conanfile.py"]
+
+[[detectors]]
+id = "vcpkg"
+category = "ecosystem"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["vcpkg.json"]
+
+# --- JVM ---
+[[detectors]]
+id = "maven"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["pom.xml"]
+[detectors.commands]
+build = ["mvn", "compile"]
+test = ["mvn", "test"]
+run = ["mvn", "exec:java"]
+outdated = ["mvn", "versions:display-dependency-updates"]
+
+[[detectors]]
+id = "sbt"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["build.sbt"]
+[detectors.commands]
+build = ["sbt", "compile"]
+test = ["sbt", "test"]
+run = ["sbt", "run"]
+outdated = ["sbt", "dependencyUpdates"]
+
+[[detectors]]
+id = "mill"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["build.mill", "build.sc"]
+
+[[detectors]]
+id = "leiningen"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["project.clj"]
+[detectors.commands]
+test = ["lein", "test"]
+run = ["lein", "run"]
+
+[[detectors]]
+id = "clojure-cli"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["deps.edn"]
+
+# --- Apple ---
+[[detectors]]
+id = "swiftpm"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["Package.swift"]
+[detectors.commands]
+build = ["swift", "build"]
+test = ["swift", "test"]
+run = ["swift", "run"]
+outdated = ["swift", "package", "update", "--dry-run"]
+
+[[detectors]]
+id = "cocoapods"
+category = "ecosystem"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["Podfile"]
+
+# --- .NET ---
+[[detectors]]
+id = "dotnet"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["global.json", "*.csproj", "*.fsproj", "*.vbproj", "*.sln"]
+[detectors.commands]
+build = ["dotnet", "build"]
+test = ["dotnet", "test"]
+run = ["dotnet", "run"]
+outdated = ["dotnet", "list", "package", "--outdated"]
+
+[[detectors]]
+id = "nuget"
+category = "ecosystem"
+root_marker = false
+priority = 70
+[detectors.match]
+any_files = ["nuget.config", "NuGet.Config", "*.nuspec"]
+
+[[detectors]]
+id = "paket"
+category = "ecosystem"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["paket.dependencies"]
+
+# --- Ruby ---
+[[detectors]]
+id = "bundler"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["Gemfile"]
+[detectors.commands]
+test = ["bundle", "exec", "rake", "test"]
+
+[[detectors]]
+id = "rubygems"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["*.gemspec"]
+
+# --- PHP ---
+[[detectors]]
+id = "composer"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["composer.json"]
+[detectors.commands]
+test = ["composer", "test"]
+outdated = ["composer", "outdated"]
+
+# --- BEAM ---
+[[detectors]]
+id = "mix"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["mix.exs"]
+[detectors.commands]
+build = ["mix", "compile"]
+test = ["mix", "test"]
+run = ["mix", "run"]
+outdated = ["mix", "hex.outdated"]
+
+[[detectors]]
+id = "rebar3"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["rebar.config"]
+[detectors.commands]
+build = ["rebar3", "compile"]
+test = ["rebar3", "eunit"]
+
+[[detectors]]
+id = "gleam"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["gleam.toml"]
+[detectors.commands]
+build = ["gleam", "build"]
+test = ["gleam", "test"]
+run = ["gleam", "run"]
+
+# --- Functional ---
+[[detectors]]
+id = "stack"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["stack.yaml"]
+[detectors.commands]
+build = ["stack", "build"]
+test = ["stack", "test"]
+run = ["stack", "run"]
+outdated = ["stack", "list-dependencies"]
+
+[[detectors]]
+id = "cabal"
+category = "ecosystem"
+root_marker = true
+priority = 86
+[detectors.match]
+any_files = ["cabal.project", "*.cabal"]
+[detectors.commands]
+build = ["cabal", "build"]
+test = ["cabal", "test"]
+run = ["cabal", "run"]
+outdated = ["cabal", "outdated"]
+
+[[detectors]]
+id = "dune"
+category = "ecosystem"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["dune-project", "dune"]
+[detectors.commands]
+build = ["dune", "build"]
+test = ["dune", "runtest"]
+run = ["dune", "exec"]
+
+[[detectors]]
+id = "opam"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["opam", "*.opam"]
+[detectors.commands]
+outdated = ["opam", "upgrade", "--dry-run"]
+
+[[detectors]]
+id = "racket"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["info.rkt"]
+
+[[detectors]]
+id = "purescript"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["spago.yaml", "spago.dhall"]
+
+# --- Scientific ---
+[[detectors]]
+id = "julia"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["Project.toml"]
+
+[[detectors]]
+id = "r"
+category = "ecosystem"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["DESCRIPTION"]
+
+[[detectors]]
+id = "matlab"
+category = "ecosystem"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["*.prj"]
+
+[[detectors]]
+id = "quarto"
+category = "ecosystem"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["_quarto.yml", "_quarto.yaml"]
+
+# --- Systems & Alternative Languages ---
+[[detectors]]
+id = "zig"
+category = "ecosystem"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["build.zig", "build.zig.zon"]
+[detectors.commands]
+build = ["zig", "build"]
+test = ["zig", "build", "test"]
+run = ["zig", "build", "run"]
+outdated = ["zig", "build", "update-check"]
+
+[[detectors]]
+id = "odin"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["ols.json"]
+
+[[detectors]]
+id = "nimble"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["*.nimble"]
+[detectors.commands]
+build = ["nimble", "build"]
+test = ["nimble", "test"]
+
+[[detectors]]
+id = "dub"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["dub.json", "dub.sdl"]
+[detectors.commands]
+build = ["dub", "build"]
+test = ["dub", "test"]
+run = ["dub", "run"]
+
+[[detectors]]
+id = "v"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["v.mod"]
+
+[[detectors]]
+id = "crystal"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["shard.yml"]
+[detectors.commands]
+build = ["shards", "build"]
+test = ["crystal", "spec"]
+
+# --- Other Package Ecosystems ---
+[[detectors]]
+id = "luarocks"
+category = "ecosystem"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["*.rockspec"]
+[detectors.commands]
+outdated = ["luarocks", "list", "--outdated"]
+
+[[detectors]]
+id = "cpan"
+category = "ecosystem"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["cpanfile", "Makefile.PL", "Build.PL"]
+
+[[detectors]]
+id = "elm"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["elm.json"]
+
+[[detectors]]
+id = "pub"
+category = "ecosystem"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["pubspec.yaml"]
+[detectors.commands]
+test = ["dart", "test"]
+
+[[detectors]]
+id = "debian"
+category = "ecosystem"
+root_marker = true
+priority = 70
+[detectors.match]
+any_subpaths = ["debian/control"]
+
+[[detectors]]
+id = "emacs"
+category = "ecosystem"
+root_marker = true
+priority = 70
+[detectors.match]
+any_files = ["Cask", "Eask", "Eldev", "Eldev-local"]

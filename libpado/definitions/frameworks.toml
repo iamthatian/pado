@@ -1,0 +1,134 @@
+# Built-in framework, mobile, game engine, and documentation tool definitions.
+
+[[detectors]]
+id = "nextjs"
+category = "framework"
+root_marker = false
+priority = 80
+[detectors.match]
+any_files = ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs"]
+
+[[detectors]]
+id = "rails"
+category = "framework"
+root_marker = false
+priority = 80
+[detectors.match]
+all_files = ["Gemfile"]
+any_subpaths = ["config/application.rb", "bin/rails", "config/routes.rb"]
+
+[[detectors]]
+id = "flutter"
+category = "framework"
+root_marker = false
+priority = 85
+[detectors.match]
+all_files = ["pubspec.yaml"]
+manifest = [{ kind = "yaml-has", file = "pubspec.yaml", path = "flutter" }]
+
+[[detectors]]
+id = "react-native"
+category = "framework"
+root_marker = false
+priority = 80
+[detectors.match]
+all_files = ["package.json"]
+any_files = ["metro.config.js", "metro.config.ts", "app.json"]
+any_directories = ["android", "ios"]
+
+[[detectors]]
+id = "android"
+category = "framework"
+root_marker = false
+priority = 80
+[detectors.match]
+any_subpaths = ["app/src/main/AndroidManifest.xml", "AndroidManifest.xml"]
+
+# --- Game Development ---
+[[detectors]]
+id = "unity"
+category = "framework"
+root_marker = true
+priority = 90
+[detectors.match]
+all_directories = ["Assets"]
+all_subpaths = ["ProjectSettings/ProjectVersion.txt"]
+
+[[detectors]]
+id = "unreal"
+category = "framework"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["*.uproject"]
+
+[[detectors]]
+id = "godot"
+category = "framework"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["project.godot"]
+
+# --- Documentation ---
+[[detectors]]
+id = "mdbook"
+category = "framework"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["book.toml"]
+[detectors.commands]
+build = ["mdbook", "build"]
+
+[[detectors]]
+id = "mkdocs"
+category = "framework"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["mkdocs.yml", "mkdocs.yaml"]
+[detectors.commands]
+build = ["mkdocs", "build"]
+
+[[detectors]]
+id = "sphinx"
+category = "framework"
+root_marker = false
+priority = 70
+[detectors.match]
+any_subpaths = ["docs/conf.py", "source/conf.py"]
+
+[[detectors]]
+id = "hugo"
+category = "framework"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["hugo.toml", "hugo.yaml", "hugo.json"]
+[detectors.commands]
+build = ["hugo"]
+
+[[detectors]]
+id = "jekyll"
+category = "framework"
+root_marker = false
+priority = 70
+[detectors.match]
+all_files = ["_config.yml", "Gemfile"]
+
+[[detectors]]
+id = "docusaurus"
+category = "framework"
+root_marker = false
+priority = 75
+[detectors.match]
+any_files = ["docusaurus.config.js", "docusaurus.config.ts", "docusaurus.config.mjs"]
+
+[[detectors]]
+id = "typst"
+category = "framework"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["typst.toml"]

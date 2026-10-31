@@ -1,0 +1,147 @@
+# Built-in build system definitions (independent of programming language).
+
+[[detectors]]
+id = "cmake"
+category = "build-system"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["CMakeLists.txt", "CMakePresets.json", "CMakeUserPresets.json"]
+[detectors.commands]
+build = ["cmake", "--build", "build"]
+test = ["ctest"]
+
+[[detectors]]
+id = "make"
+category = "build-system"
+root_marker = true
+priority = 50
+[detectors.match]
+any_files = ["Makefile", "makefile", "GNUmakefile", "GNUMakefile"]
+[detectors.commands]
+build = ["make"]
+test = ["make", "test"]
+
+[[detectors]]
+id = "meson"
+category = "build-system"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = ["meson.build"]
+[detectors.commands]
+build = ["meson", "compile", "-C", "builddir"]
+test = ["meson", "test", "-C", "builddir"]
+
+[[detectors]]
+id = "ninja"
+category = "build-system"
+root_marker = false
+priority = 60
+[detectors.match]
+any_files = ["build.ninja"]
+[detectors.commands]
+build = ["ninja"]
+
+[[detectors]]
+id = "autotools"
+category = "build-system"
+root_marker = true
+priority = 75
+[detectors.match]
+any_files = ["configure.ac", "configure.in"]
+
+[[detectors]]
+id = "scons"
+category = "build-system"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["SConstruct"]
+[detectors.commands]
+build = ["scons"]
+
+[[detectors]]
+id = "xmake"
+category = "build-system"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["xmake.lua"]
+[detectors.commands]
+build = ["xmake"]
+test = ["xmake", "test"]
+
+[[detectors]]
+id = "gradle"
+category = "build-system"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+[detectors.commands]
+build = ["gradle", "build"]
+test = ["gradle", "test"]
+run = ["gradle", "run"]
+outdated = ["gradle", "dependencyUpdates"]
+
+[[detectors]]
+id = "ant"
+category = "build-system"
+root_marker = true
+priority = 80
+[detectors.match]
+any_files = ["build.xml"]
+[detectors.commands]
+build = ["ant"]
+
+[[detectors]]
+id = "xcode"
+category = "build-system"
+root_marker = true
+priority = 88
+[detectors.match]
+any_directories = ["*.xcodeproj", "*.xcworkspace"]
+
+[[detectors]]
+id = "bazel"
+category = "build-system"
+root_marker = true
+priority = 90
+[detectors.match]
+any_files = ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"]
+[detectors.commands]
+build = ["bazel", "build", "//..."]
+test = ["bazel", "test", "//..."]
+
+[[detectors]]
+id = "buck2"
+category = "build-system"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = [".buckconfig", ".buckroot"]
+[detectors.commands]
+build = ["buck2", "build", "//..."]
+test = ["buck2", "test", "//..."]
+
+[[detectors]]
+id = "pants"
+category = "build-system"
+root_marker = true
+priority = 88
+[detectors.match]
+any_files = ["pants.toml"]
+[detectors.commands]
+test = ["pants", "test", "::"]
+
+[[detectors]]
+id = "please"
+category = "build-system"
+root_marker = true
+priority = 85
+[detectors.match]
+any_files = [".plzconfig"]
+[detectors.commands]
+build = ["plz", "build", "//..."]
+test = ["plz", "test", "//..."]

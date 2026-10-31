@@ -1,0 +1,17 @@
+# Explicit generic project markers.
+
+[[detectors]]
+id = "pado"
+category = "generic"
+root_marker = true
+priority = 100
+[detectors.match]
+any_files = [".pado.toml"]
+
+[[detectors]]
+id = "projectile"
+category = "generic"
+root_marker = true
+priority = 50
+[detectors.match]
+any_files = [".projectile"]

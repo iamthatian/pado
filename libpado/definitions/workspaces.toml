@@ -1,0 +1,85 @@
+# Built-in workspace and monorepo orchestrator definitions.
+
+[[detectors]]
+id = "cargo-workspace"
+category = "workspace"
+root_marker = true
+priority = 100
+[detectors.match]
+all_files = ["Cargo.toml"]
+manifest = [{ kind = "toml-has", file = "Cargo.toml", path = "workspace" }]
+
+[[detectors]]
+id = "pnpm-workspace"
+category = "workspace"
+root_marker = true
+priority = 95
+[detectors.match]
+any_files = ["pnpm-workspace.yaml"]
+
+[[detectors]]
+id = "npm-workspace"
+category = "workspace"
+root_marker = true
+priority = 90
+[detectors.match]
+all_files = ["package.json"]
+manifest = [{ kind = "json-has", file = "package.json", path = "workspaces" }]
+
+[[detectors]]
+id = "go-workspace"
+category = "workspace"
+root_marker = true
+priority = 95
+[detectors.match]
+any_files = ["go.work"]
+
+[[detectors]]
+id = "uv-workspace"
+category = "workspace"
+root_marker = true
+priority = 95
+[detectors.match]
+all_files = ["pyproject.toml"]
+manifest = [{ kind = "toml-has", file = "pyproject.toml", path = "tool.uv.workspace" }]
+
+[[detectors]]
+id = "pdm-workspace"
+category = "workspace"
+root_marker = true
+priority = 94
+[detectors.match]
+all_files = ["pyproject.toml"]
+manifest = [{ kind = "toml-has", file = "pyproject.toml", path = "tool.pdm.workspace" }]
+
+[[detectors]]
+id = "turborepo"
+category = "workspace"
+root_marker = true
+priority = 92
+[detectors.match]
+any_files = ["turbo.json"]
+
+[[detectors]]
+id = "nx"
+category = "workspace"
+root_marker = true
+priority = 92
+[detectors.match]
+any_files = ["nx.json"]
+
+[[detectors]]
+id = "rush"
+category = "workspace"
+root_marker = true
+priority = 92
+[detectors.match]
+any_files = ["rush.json"]
+
+[[detectors]]
+id = "lerna"
+category = "workspace"
+root_marker = true
+priority = 92
+[detectors.match]
+any_files = ["lerna.json"]

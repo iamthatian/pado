@@ -1,0 +1,33 @@
+# Built-in task runner definitions.
+
+[[detectors]]
+id = "just"
+category = "task-runner"
+root_marker = false
+priority = 70
+[detectors.match]
+any_files = ["justfile", "Justfile", ".justfile"]
+
+[[detectors]]
+id = "task"
+category = "task-runner"
+root_marker = false
+priority = 70
+[detectors.match]
+any_files = ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"]
+
+[[detectors]]
+id = "mise"
+category = "task-runner"
+root_marker = false
+priority = 70
+[detectors.match]
+any_files = ["mise.toml", ".mise.toml"]
+
+[[detectors]]
+id = "rake"
+category = "task-runner"
+root_marker = false
+priority = 65
+[detectors.match]
+any_files = ["Rakefile"]
