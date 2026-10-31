@@ -365,6 +365,8 @@ pub enum Commands {
         path: Option<PathBuf>,
         #[arg(long)]
         all: bool,
+        #[arg(long, short)]
+        yes: bool,
     },
 
     #[command(display_order = 37)]
@@ -504,7 +506,7 @@ impl Commands {
             Commands::Add { path, quiet, score } => add::run_add(path, quiet, score),
             Commands::Star { path, unstar } => add::run_star(path, unstar),
             Commands::Tag { command } => tag::run_tag(command),
-            Commands::Remove { path, all } => remove::run_remove(path, all),
+            Commands::Remove { path, all, yes } => remove::run_remove(path, all, yes),
             Commands::Clear { yes } => remove::run_clear(yes),
             Commands::Cleanup => remove::run_cleanup(),
             Commands::Discover { path, depth } => remove::run_discover(path, depth),

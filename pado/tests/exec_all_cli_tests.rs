@@ -163,4 +163,37 @@ fn test_exec_all_tags_dry_run_argv_safety_dedup_and_exit_code() {
         .filter(|p| p.ends_with("nested-pkg/Cargo.toml"))
         .count();
     assert_eq!(nested_count, 1, "paths: {:?}", abs_paths);
+
+    // 5. `pado remove --yes <path>` removes cleanly and `pado clear` aborts on "n" / succeeds with `--yes`.
+    assert!(
+        run_pado(
+            &["remove", "--yes", beta.to_str().unwrap()],
+            tmp.path(),
+            &data,
+            &cfg
+        )
+        .status
+        .success()
+    );
+
+    let mut clear_child = Command::new(pado_bin())
+        .args(["clear"])
+        .current_dir(tmp.path())
+        .env("PADO_DATA_DIR", &data)
+        .env("PADO_CONFIG_DIR", &cfg)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        clear_child.stdin.as_mut().unwrap().write_all(b"n\n").unwrap();
+    }
+    let clear_abort = clear_child.wait_with_output().unwrap();
+    assert!(clear_abort.status.success());
+    assert!(String::from_utf8_lossy(&clear_abort.stdout).contains("Aborted."));
+
+    let clear_yes = run_pado(&["clear", "--yes"], tmp.path(), &data, &cfg);
+    assert!(clear_yes.status.success());
 }

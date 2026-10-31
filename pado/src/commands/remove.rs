@@ -4,7 +4,20 @@ use std::path::PathBuf;
 
 use super::common::{FzfOptions, FzfOutcome, SilentExit, run_fzf_capture};
 
-pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
+fn confirm_destructive(prompt: &str, yes: bool, require_confirmation: bool) -> Result<bool> {
+    if !require_confirmation || yes {
+        return Ok(true);
+    }
+    eprint!("{prompt} [y/N] ");
+    io::stderr().flush()?;
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    let answer = input.trim().to_lowercase();
+    Ok(answer == "y" || answer == "yes")
+}
+
+pub fn run_remove(path: Option<PathBuf>, all: bool, yes: bool) -> Result<()> {
+    let config = pado::GlobalConfig::load().unwrap_or_default();
     let store = pado::default_project_store().context("failed to resolve project store")?;
 
     if let Some(p) = path {
@@ -63,6 +76,17 @@ pub fn run_remove(path: Option<PathBuf>, all: bool) -> Result<()> {
                 .collect();
 
             if !selected_paths.is_empty() {
+                if (all || selected_paths.len() > 1)
+                    && !confirm_destructive(
+                        &format!("Remove {} selected project(s)?", selected_paths.len()),
+                        yes,
+                        config.behavior.require_confirmation_on_clear,
+                    )?
+                {
+                    println!("Aborted.");
+                    return Ok(());
+                }
+
                 let removed_paths = libpado::ProjectStore::update(&store, |registry| {
                     let mut removed = Vec::new();
                     for path in &selected_paths {
@@ -103,16 +127,13 @@ pub fn run_clear(yes: bool) -> Result<()> {
         return Ok(());
     }
 
-    if config.behavior.require_confirmation_on_clear && !yes {
-        eprint!("Clear {} tracked project(s)? [y/N] ", count);
-        io::stderr().flush()?;
-        let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
-        let answer = input.trim().to_lowercase();
-        if answer != "y" && answer != "yes" {
-            println!("Aborted.");
-            return Ok(());
-        }
+    if !confirm_destructive(
+        &format!("Clear {} tracked project(s)?", count),
+        yes,
+        config.behavior.require_confirmation_on_clear,
+    )? {
+        println!("Aborted.");
+        return Ok(());
     }
 
     let cleared = libpado::ProjectStore::update(&store, |registry| {
