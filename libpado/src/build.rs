@@ -86,7 +86,7 @@ impl BuildSystem {
         }
 
         if entries.contains("package.json") {
-            let node_bs = if entries.contains("bun.lockb") {
+            let node_bs = if entries.contains("bun.lock") || entries.contains("bun.lockb") {
                 Bun
             } else if entries.contains("pnpm-lock.yaml") {
                 Pnpm
@@ -237,9 +237,9 @@ impl BuildSystem {
             BuildSystem::Cabal => Some("cabal run"),
             BuildSystem::Dune => Some("dune exec"),
             BuildSystem::Zig => Some("zig build run"),
-            BuildSystem::Terraform => Some("terraform apply"),
             BuildSystem::Nix => Some("nix run"),
-            BuildSystem::Make
+            BuildSystem::Terraform
+            | BuildSystem::Make
             | BuildSystem::CMake
             | BuildSystem::Luarocks
             | BuildSystem::Unknown => None,
@@ -323,9 +323,9 @@ impl BuildSystem {
                 BuildSystem::Cabal => Some(("cabal", &["run"])),
                 BuildSystem::Dune => Some(("dune", &["exec"])),
                 BuildSystem::Zig => Some(("zig", &["build", "run"])),
-                BuildSystem::Terraform => Some(("terraform", &["apply"])),
                 BuildSystem::Nix => Some(("nix", &["run"])),
-                BuildSystem::Make
+                BuildSystem::Terraform
+                | BuildSystem::Make
                 | BuildSystem::CMake
                 | BuildSystem::Luarocks
                 | BuildSystem::Unknown => None,

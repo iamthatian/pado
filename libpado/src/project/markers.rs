@@ -3,6 +3,10 @@
 //! Raw marker storage (`phf::Set` and static slices) is kept crate-private so internal
 //! representation changes do not constrain the public API. Callers that need to inspect
 //! the built-in marker names should use [`default_project_markers`].
+//!
+//! Auxiliary/editor/CI/lockfile entries (such as `.editorconfig`, `.github`, `.venv`,
+//! `Cargo.lock`, `package-lock.json`) are intentionally excluded from root-establishing
+//! markers so they do not falsely create project boundaries.
 
 use crate::exclude::COMMON_IGNORED_DIRS;
 use phf::{Set, phf_set};
@@ -10,7 +14,12 @@ use phf::{Set, phf_set};
 /// Directory names skipped during recursive project discovery.
 pub(crate) const DISCOVERY_IGNORED_DIRS: &[&str] = COMMON_IGNORED_DIRS;
 
+/// Exact top-level filenames/directories that independently establish a project root.
 pub(crate) static PROJECT_FILES: Set<&'static str> = phf_set! {
+    // Explicit Pado / generic project markers
+    ".pado.toml",
+    ".projectile",
+
     // VCS
     ".git",
     ".hg",
@@ -33,20 +42,10 @@ pub(crate) static PROJECT_FILES: Set<&'static str> = phf_set! {
     ".bk",
     "$tf",
     ".tfvc",
-    ".cvsignore",
-    ".gitignore",
-    ".gitattributes",
     "CVS",
-    "GTAGS",
-    "TAGS",
-    "cscope.out",
 
     // Rust
     "Cargo.toml",
-    "Cargo.lock",
-    "rust-toolchain",
-    "rustfmt.toml",
-    "clippy.toml",
 
     // Python
     "pyproject.toml",
@@ -54,103 +53,64 @@ pub(crate) static PROJECT_FILES: Set<&'static str> = phf_set! {
     "setup.cfg",
     "requirements.txt",
     "Pipfile",
-    "Pipfile.lock",
-    "tox.ini",
-    "pytest.ini",
-    "MANIFEST.in",
-    "poetry.lock",
-    "pyvenv.cfg",
-    "requirements.lock",
-    "uv.lock",
-    ".python-version",
+    "environment.yml",
+    "environment.yaml",
+    "conda.yaml",
+    "meta.yaml",
 
-    // Node.js,JavaScript,TypeScript
+    // Node.js / JavaScript / TypeScript / Bun / Deno
     "package.json",
-    "package-lock.json",
     "pnpm-workspace.yaml",
-    "pnpm-lock.yaml",
-    "yarn.lock",
-    "bun.lockb",
+    "bunfig.toml",
+    "deno.json",
+    "deno.jsonc",
     "lerna.json",
     "turbo.json",
     "nx.json",
     "rush.json",
-    "tsconfig.json",
-    "jsconfig.json",
-    "webpack.config.js",
-    "vite.config.js",
-    "rollup.config.js",
-    "gulpfile.js",
-    "Gruntfile.js",
-    "angular.json",
-    ".angular-cli.json",
-    "eslint.config.js",
-    ".eslintrc",
-    ".eslintrc.js",
-    ".eslintrc.json",
-    ".prettierrc",
-    ".prettierrc.js",
-    ".prettierrc.json",
-    ".npmrc",
 
-    // Java,Kotlin,Scala
+    // JVM
     "pom.xml",
     "build.gradle",
     "build.gradle.kts",
     "settings.gradle",
     "settings.gradle.kts",
-    "gradlew",
-    "gradlew.bat",
-    "gradle.properties",
-    "mvnw",
-    "mvnw.cmd",
+    "build.xml",
     "build.sbt",
     "build.sc",
     "build.mill",
+    "project.clj",
+    "deps.edn",
+    "build.boot",
 
-    // C,C++,Build systems
+    // C / C++ / Build systems
     "CMakeLists.txt",
     "CMakePresets.json",
     "CMakeUserPresets.json",
     "Makefile",
     "makefile",
+    "GNUmakefile",
     "GNUMakefile",
-    "configure",
     "configure.ac",
     "configure.in",
     "meson.build",
-    "meson_options.txt",
-    "build.ninja",
     "SConstruct",
     "xmake.lua",
+    "conanfile.txt",
+    "conanfile.py",
+    "vcpkg.json",
 
-    // Docker
-    "Dockerfile",
-    "docker-compose.yml",
-    "docker-compose.yaml",
-    ".dockerignore",
-
-    // Kubernetes,Helm
-    "Chart.yaml",
-    "kustomization.yaml",
-    ".helm",
-
-    // CI/CD
-    "ansible.cfg",
-    "playbook.yml",
-    ".circleci",
-    ".github",
-    ".gitlab-ci.yml",
-    ".travis.yml",
-    ".jenkinsfile",
-    "azure-pipelines.yml",
-    "Taskfile.yml",
+    // Build orchestration
+    "WORKSPACE",
+    "WORKSPACE.bazel",
+    "MODULE.bazel",
+    ".buckconfig",
+    ".buckroot",
+    "pants.toml",
+    ".plzconfig",
 
     // PHP
     "composer.json",
-    "composer.lock",
-    "phpunit.xml",
-    "phpunit.xml.dist",
 
     // OCaml
     "dune",
@@ -159,94 +119,78 @@ pub(crate) static PROJECT_FILES: Set<&'static str> = phf_set! {
 
     // Ruby
     "Gemfile",
-    "Gemfile.lock",
-    "Rakefile",
-    "config.ru",
 
     // Go
     "go.mod",
-    "go.sum",
     "go.work",
 
-    // Zig
+    // Zig / Odin / V / Crystal / D
     "zig.mod",
     "build.zig",
     "build.zig.zon",
+    "ols.json",
+    "v.mod",
+    "shard.yml",
+    "dub.json",
+    "dub.sdl",
 
-    // Elixir
+    // BEAM
     "mix.exs",
-    "mix.lock",
+    "rebar.config",
+    "gleam.toml",
 
-    // Swift
+    // Apple
     "Package.swift",
-    "Package.resolved",
+    "Podfile",
 
-    // .NET,C#
+    // .NET
     "global.json",
-    "nuget.config",
+    "paket.dependencies",
 
-    // Haskell
+    // Haskell / Functional
     "stack.yaml",
-    "stack.yaml.lock",
     "cabal.project",
+    "info.rkt",
+    "spago.yaml",
+    "spago.dhall",
 
-    // Terraform
-    "main.tf",
+    // Infrastructure / Dev envs
+    "terragrunt.hcl",
     ".terragrunt.hcl",
-    "terraform.tfstate",
-    ".terraform",
-
-    // Nix
-    "flake.lock",
+    "Pulumi.yaml",
+    "Pulumi.yml",
+    "Chart.yaml",
     "flake.nix",
     "default.nix",
     "shell.nix",
+    "devenv.nix",
+    "devenv.yaml",
+    "devbox.json",
 
-    // Racket
-    "info.rkt",
-
-    // Dart
+    // Dart / Elm / Julia / R / Quarto / CPAN / Emacs
     "pubspec.yaml",
-
-    // Elm
     "elm.json",
-
-    // Julia
     "Project.toml",
-
-    // Emacs
+    "DESCRIPTION",
+    "_quarto.yml",
+    "_quarto.yaml",
+    "cpanfile",
+    "Makefile.PL",
+    "Build.PL",
     "Cask",
     "Eask",
     "Eldev",
     "Eldev-local",
 
-    // R
-    "DESCRIPTION",
-
-    // Crystal
-    "shard.yml",
-
-    // Clojure
-    "project.clj",
-    ".midje.clj",
-    "build.boot",
-    "deps.edn",
-
-    // Rails,Grails
-    "application.yml",
-
-    // Bazel
-    "WORKSPACE",
-    "MODULE.bazel",
-
-    // Miscellaneous,Editors,Environments
-    ".venv",
-    "env",
-    ".vscode",
-    ".idea",
-    ".editorconfig",
-    ".code-workspace",
-    ".projectile",
+    // Game engines & Documentation
+    "project.godot",
+    "book.toml",
+    "mkdocs.yml",
+    "mkdocs.yaml",
+    "hugo.toml",
+    "hugo.yaml",
+    "hugo.json",
+    "typst.toml",
 };
 
 pub(crate) static PROJECT_EXTENSIONS: &[&str] = &[
@@ -256,13 +200,22 @@ pub(crate) static PROJECT_EXTENSIONS: &[&str] = &[
     ".vbproj",
     ".cabal",
     ".tf",
+    ".tofu",
     ".rockspec",
+    ".xcodeproj",
+    ".xcworkspace",
+    ".gemspec",
+    ".opam",
+    ".nimble",
+    ".uproject",
+    ".prj",
 ];
 
 pub(crate) static PROJECT_SUBPATHS: &[&str] = &[
     "project/build.properties",
     ".bloop/bloop.settings.json",
     "debian/control",
+    "ProjectSettings/ProjectVersion.txt",
 ];
 
 /// Iterates over the built-in exact project marker filenames.

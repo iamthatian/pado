@@ -11,11 +11,15 @@ use crate::build::BuildSystem;
 use crate::config::ProjectConfig;
 #[cfg(feature = "config")]
 use crate::error::PadoError;
+use crate::project::{
+    DetectorCommand, DetectorRegistry, MAX_MANIFEST_BYTES, RootEntries,
+};
 #[cfg(feature = "config")]
-use crate::project::{CustomProjectTypeRule, RootEntries, detect_project_type_names};
-#[cfg(feature = "config")]
+use crate::project::{CustomProjectTypeRule, detect_project_type_names};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Logical project command action.
@@ -52,6 +56,13 @@ impl CommandAction {
 pub enum CommandOrigin {
     /// Derived from a detected built-in [`BuildSystem`].
     Builtin(BuildSystem),
+    /// Derived from a declarative built-in or user-configured detector (`[[detectors]]`).
+    Detector(String),
+    /// Discovered from a task runner manifest (`package.json`, `justfile`, `Taskfile.yml`, `mise.toml`, `Makefile`).
+    TaskRunner {
+        runner: String,
+        source_file: PathBuf,
+    },
     /// Loaded from a custom `[project_types.<name>.commands]` rule in global configuration.
     CustomProjectType(String),
     /// Loaded from a `.pado.toml` file at the given path.
@@ -63,6 +74,17 @@ impl CommandOrigin {
     pub fn source_label(&self) -> String {
         match self {
             CommandOrigin::Builtin(bs) => format!("builtin:{}", bs.as_str()),
+            CommandOrigin::Detector(id) => format!("detector:{id}"),
+            CommandOrigin::TaskRunner {
+                runner,
+                source_file,
+            } => {
+                let fname = source_file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("manifest");
+                format!("{runner}:{fname}")
+            }
             CommandOrigin::CustomProjectType(name) => format!("project_types.{name}"),
             CommandOrigin::ProjectConfig(_) => ".pado.toml".to_string(),
         }
@@ -323,6 +345,401 @@ pub fn list_commands(
         }
     }
     specs
+}
+
+/// Discovers declared tasks from common project manifests (`package.json`, `justfile`,
+/// `Taskfile.yml`, `mise.toml`, `Makefile`) using bounded, deterministic reads with zero
+/// subprocess execution.
+pub fn discover_tasks(root: &Path, entries: &RootEntries) -> Vec<CommandSpec> {
+    let mut specs = Vec::new();
+    let mut seen_names = BTreeSet::new();
+
+    // 1. package.json scripts
+    if entries.contains_file("package.json") {
+        let pkg_path = root.join("package.json");
+        if let Some(content) = read_bounded(&pkg_path) {
+            let runner = if entries.contains_file("bun.lock") || entries.contains_file("bun.lockb")
+            {
+                "bun"
+            } else if entries.contains_file("pnpm-lock.yaml")
+                || entries.contains_file("pnpm-workspace.yaml")
+            {
+                "pnpm"
+            } else if entries.contains_file("yarn.lock") {
+                "yarn"
+            } else {
+                "npm"
+            };
+            for name in extract_package_json_scripts(&content) {
+                if seen_names.insert(name.clone()) {
+                    specs.push(CommandSpec {
+                        action: action_from_name(&name),
+                        invocation: Invocation::direct(runner, ["run", name.as_str()]),
+                        cwd: root.to_path_buf(),
+                        build_system: None,
+                        origin: CommandOrigin::TaskRunner {
+                            runner: runner.to_string(),
+                            source_file: pkg_path.clone(),
+                        },
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. justfile / Justfile / .justfile
+    for candidate in ["justfile", "Justfile", ".justfile"] {
+        if entries.contains_file(candidate) {
+            let just_path = root.join(candidate);
+            if let Some(content) = read_bounded(&just_path) {
+                for name in extract_justfile_recipes(&content) {
+                    if seen_names.insert(name.clone()) {
+                        specs.push(CommandSpec {
+                            action: action_from_name(&name),
+                            invocation: Invocation::direct("just", [name.as_str()]),
+                            cwd: root.to_path_buf(),
+                            build_system: None,
+                            origin: CommandOrigin::TaskRunner {
+                                runner: "just".to_string(),
+                                source_file: just_path.clone(),
+                            },
+                        });
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    // 3. Taskfile.yml / Taskfile.yaml
+    for candidate in ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"] {
+        if entries.contains_file(candidate) {
+            let tf_path = root.join(candidate);
+            if let Some(content) = read_bounded(&tf_path) {
+                for name in extract_taskfile_tasks(&content) {
+                    if seen_names.insert(name.clone()) {
+                        specs.push(CommandSpec {
+                            action: action_from_name(&name),
+                            invocation: Invocation::direct("task", [name.as_str()]),
+                            cwd: root.to_path_buf(),
+                            build_system: None,
+                            origin: CommandOrigin::TaskRunner {
+                                runner: "task".to_string(),
+                                source_file: tf_path.clone(),
+                            },
+                        });
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    // 4. mise.toml / .mise.toml
+    for candidate in ["mise.toml", ".mise.toml"] {
+        if entries.contains_file(candidate) {
+            let mise_path = root.join(candidate);
+            if let Some(content) = read_bounded(&mise_path) {
+                for name in extract_mise_tasks(&content) {
+                    if seen_names.insert(name.clone()) {
+                        specs.push(CommandSpec {
+                            action: action_from_name(&name),
+                            invocation: Invocation::direct("mise", ["run", name.as_str()]),
+                            cwd: root.to_path_buf(),
+                            build_system: None,
+                            origin: CommandOrigin::TaskRunner {
+                                runner: "mise".to_string(),
+                                source_file: mise_path.clone(),
+                            },
+                        });
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    // 5. Makefile targets
+    for candidate in ["Makefile", "makefile", "GNUmakefile", "GNUMakefile"] {
+        if entries.contains_file(candidate) {
+            let mk_path = root.join(candidate);
+            if let Some(content) = read_bounded(&mk_path) {
+                for name in extract_makefile_targets(&content) {
+                    if seen_names.insert(name.clone()) {
+                        specs.push(CommandSpec {
+                            action: action_from_name(&name),
+                            invocation: Invocation::direct("make", [name.as_str()]),
+                            cwd: root.to_path_buf(),
+                            build_system: None,
+                            origin: CommandOrigin::TaskRunner {
+                                runner: "make".to_string(),
+                                source_file: mk_path.clone(),
+                            },
+                        });
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    specs
+}
+
+/// Resolves all available project commands using a [`DetectorRegistry`], `.pado.toml`,
+/// and Level 2 task discovery (`package.json`, `justfile`, `Taskfile.yml`, `mise.toml`, `Makefile`).
+#[cfg(feature = "config")]
+pub fn list_commands_with_registry(
+    root: &Path,
+    config: Option<(&ProjectConfig, &Path)>,
+    registry: &DetectorRegistry,
+) -> Vec<CommandSpec> {
+    let Ok(entries) = RootEntries::scan(root) else {
+        return Vec::new();
+    };
+    let mut by_name: BTreeMap<String, CommandSpec> = BTreeMap::new();
+
+    // Lowest precedence: discovered declared tasks.
+    for spec in discover_tasks(root, &entries) {
+        by_name
+            .entry(spec.action.as_str().to_string())
+            .or_insert(spec);
+    }
+
+    // Middle precedence: declarative built-in and user `[[detectors]]` / `[project_types.*]` commands.
+    for action_name in ["build", "test", "run", "outdated"] {
+        if let Some((det, cmd)) = registry.find_command_for(root, &entries, action_name) {
+            let (invocation, origin) = match cmd {
+                DetectorCommand::Direct(argv) if !argv.is_empty() => (
+                    Invocation::direct(&argv[0], &argv[1..]),
+                    CommandOrigin::Detector(det.id.clone()),
+                ),
+                DetectorCommand::Shell(script) => (
+                    Invocation::shell(script),
+                    CommandOrigin::CustomProjectType(det.id.clone()),
+                ),
+                _ => continue,
+            };
+            by_name.insert(
+                action_name.to_string(),
+                CommandSpec {
+                    action: action_from_name(action_name),
+                    invocation,
+                    cwd: root.to_path_buf(),
+                    build_system: None,
+                    origin,
+                },
+            );
+        }
+    }
+
+    // Highest precedence: explicit `.pado.toml` `[commands]`.
+    if let Some((cfg, config_path)) = config {
+        for (name, script) in &cfg.commands {
+            by_name.insert(
+                name.clone(),
+                CommandSpec {
+                    action: action_from_name(name),
+                    invocation: Invocation::shell(script),
+                    cwd: root.to_path_buf(),
+                    build_system: None,
+                    origin: CommandOrigin::ProjectConfig(config_path.to_path_buf()),
+                },
+            );
+        }
+    }
+
+    by_name.into_values().collect()
+}
+
+fn action_from_name(name: &str) -> CommandAction {
+    match name {
+        "build" => CommandAction::Build,
+        "test" => CommandAction::Test,
+        "run" => CommandAction::Run,
+        "outdated" => CommandAction::Outdated,
+        other => CommandAction::Custom(other.to_string()),
+    }
+}
+
+fn read_bounded(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_MANIFEST_BYTES as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
+    String::from_utf8(buf).ok()
+}
+
+fn extract_package_json_scripts(content: &str) -> Vec<String> {
+    #[cfg(feature = "persistence-json")]
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(content)
+        && let Some(obj) = val.get("scripts").and_then(|v| v.as_object())
+    {
+        return obj.keys().cloned().collect();
+    }
+
+    // Minimal fallback when `serde_json` is not enabled.
+    let mut out = Vec::new();
+    if let Some(pos) = content.find("\"scripts\"") {
+        let rest = &content[pos..];
+        if let Some(open) = rest.find('{') {
+            let body = &rest[open + 1..];
+            let mut depth = 1usize;
+            let mut end = body.len();
+            for (i, ch) in body.char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = i;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for line in body[..end].lines() {
+                let t = line.trim();
+                if let Some(stripped) = t.strip_prefix('"')
+                    && let Some(q) = stripped.find('"')
+                    && stripped[q + 1..].trim_start().starts_with(':')
+                {
+                    let key = &stripped[..q];
+                    if !key.is_empty() {
+                        out.push(key.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn extract_justfile_recipes(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in content.lines() {
+        if line.is_empty()
+            || line.starts_with(' ')
+            || line.starts_with('\t')
+            || line.starts_with('#')
+            || line.starts_with('[')
+            || line.starts_with('@')
+        {
+            continue;
+        }
+        let trimmed = line.trim_end();
+        if trimmed.starts_with("set ")
+            || trimmed.starts_with("alias ")
+            || trimmed.starts_with("export ")
+            || trimmed.starts_with("import ")
+            || trimmed.starts_with("mod ")
+        {
+            continue;
+        }
+        // Reject variable assignment `foo := bar`
+        if let Some(colon) = trimmed.find(':') {
+            if trimmed[colon..].starts_with(":=") {
+                continue;
+            }
+            let head = trimmed[..colon].trim();
+            let name = head.split_whitespace().next().unwrap_or("");
+            if !name.is_empty()
+                && !name.starts_with('_')
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn extract_taskfile_tasks(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut in_tasks = false;
+    let mut task_indent: Option<usize> = None;
+
+    for raw in content.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start_matches(' ').len();
+        if indent == 0 {
+            in_tasks = trimmed == "tasks:" || trimmed.starts_with("tasks:");
+            task_indent = None;
+            continue;
+        }
+        if !in_tasks {
+            continue;
+        }
+        let target_indent = *task_indent.get_or_insert(indent);
+        if indent == target_indent
+            && let Some(name) = trimmed.strip_suffix(':')
+        {
+            let clean = name.trim().trim_matches('"').trim_matches('\'');
+            if !clean.is_empty() && !clean.starts_with('_') {
+                out.push(clean.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn extract_mise_tasks(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in content.lines() {
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed.strip_prefix("[tasks.")
+            && let Some(end) = rest.find(']')
+        {
+            let name = rest[..end].trim().trim_matches('"').trim_matches('\'');
+            if !name.is_empty() && !name.contains('.') {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn extract_makefile_targets(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in content.lines() {
+        if line.is_empty()
+            || line.starts_with('\t')
+            || line.starts_with(' ')
+            || line.starts_with('#')
+            || line.starts_with('.')
+        {
+            continue;
+        }
+        let Some((lhs, rhs)) = line.split_once(':') else {
+            continue;
+        };
+        // Skip variable assignments like `FOO := bar` or `FOO = bar`
+        if rhs.starts_with('=') || lhs.contains('=') {
+            continue;
+        }
+        let target = lhs.trim();
+        if target.is_empty()
+            || target.contains('%')
+            || target.contains('$')
+            || target.contains(' ')
+        {
+            continue;
+        }
+        if target
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            out.push(target.to_string());
+        }
+    }
+    out
 }
 
 /// Loads `.pado.toml` (if present) from `root` and resolves the command plan for `action`.

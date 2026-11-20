@@ -271,7 +271,14 @@ static PROJECT_TYPE_RULES: &[ProjectTypeRule] = &[
     ProjectTypeRule::files(ProjectType::Rust, &["Cargo.toml"]),
     ProjectTypeRule::files(
         ProjectType::Node,
-        &["package.json", "pnpm-workspace.yaml", "bun.lockb"],
+        &[
+            "package.json",
+            "pnpm-workspace.yaml",
+            "bun.lock",
+            "bun.lockb",
+            "deno.json",
+            "deno.jsonc",
+        ],
     ),
     ProjectTypeRule::files(
         ProjectType::Python,
@@ -285,16 +292,7 @@ static PROJECT_TYPE_RULES: &[ProjectTypeRule] = &[
         ],
     ),
     ProjectTypeRule::files(ProjectType::Go, &["go.mod"]),
-    ProjectTypeRule::files(
-        ProjectType::Java,
-        &[
-            "pom.xml",
-            "build.gradle",
-            "build.gradle.kts",
-            "settings.gradle",
-            "settings.gradle.kts",
-        ],
-    ),
+    ProjectTypeRule::files(ProjectType::Java, &["pom.xml"]),
     ProjectTypeRule::files(ProjectType::Scala, &["build.sbt"]),
     ProjectTypeRule::subpath(ProjectType::Kotlin, ".bloop", ".bloop/bloop.settings.json"),
     ProjectTypeRule::all_files(ProjectType::Rails, &["Gemfile", "application.yml"]),
@@ -317,8 +315,7 @@ static PROJECT_TYPE_RULES: &[ProjectTypeRule] = &[
         ProjectType::Docker,
         &["Dockerfile", "docker-compose.yml", "docker-compose.yaml"],
     ),
-    ProjectTypeRule::files(ProjectType::Bazel, &["WORKSPACE"]),
-    ProjectTypeRule::files(ProjectType::C, &["Makefile", "makefile", "GNUMakefile"]),
+    ProjectTypeRule::files(ProjectType::Bazel, &["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"]),
     ProjectTypeRule::files(
         ProjectType::CMake,
         &[
@@ -413,8 +410,10 @@ pub fn contains_project_file_with_markers(
             }
             if trimmed.contains('/') {
                 has_subpath_custom = true;
-            } else if let Some(ext) = trimmed.strip_prefix('*') {
-                if name.ends_with(ext) {
+            } else if trimmed.contains(['*', '?', '[', '{']) {
+                if let Ok(glob) = globset::Glob::new(trimmed)
+                    && glob.compile_matcher().is_match(name)
+                {
                     return Ok(true);
                 }
             } else if name == trimmed {
@@ -554,7 +553,7 @@ pub fn detect_workspace_kind_from_entries(
         let package_json = root.join("package.json");
         if package_json.is_file()
             && let Ok(contents) = std::fs::read_to_string(package_json)
-            && contents.contains("\"workspaces\"")
+            && super::predicates::json_has_key_path(&contents, "workspaces")
         {
             return Some(WorkspaceKind::NpmYarn);
         }

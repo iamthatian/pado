@@ -201,8 +201,125 @@ pub fn resolve_declared_members(
                 parse_package_json_workspaces(root)
             }
         }
+        WorkspaceKind::Go => parse_go_work_members(root),
+        WorkspaceKind::Uv => parse_uv_workspace_members(root),
+        WorkspaceKind::Gradle => parse_gradle_workspace_members(root, entries),
         _ => Vec::new(),
     }
+}
+
+fn parse_go_work_members(root: &Path) -> Vec<PathBuf> {
+    let Ok(contents) = fs::read_to_string(root.join("go.work")) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    let mut in_use_block = false;
+    for raw in contents.lines() {
+        let line = raw.split("//").next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("use") && line.contains('(') {
+            in_use_block = true;
+            continue;
+        }
+        if in_use_block {
+            if line.starts_with(')') {
+                in_use_block = false;
+                continue;
+            }
+            let dir = line.trim_matches('"').trim_start_matches("./");
+            if !dir.is_empty() {
+                dirs.push(dir.to_string());
+            }
+        } else if let Some(rest) = line.strip_prefix("use ") {
+            let dir = rest.trim().trim_matches('"').trim_start_matches("./");
+            if !dir.is_empty() {
+                dirs.push(dir.to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for rel in dirs {
+        let p = root.join(rel);
+        if p.is_dir() {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn parse_uv_workspace_members(root: &Path) -> Vec<PathBuf> {
+    let Ok(contents) = fs::read_to_string(root.join("pyproject.toml")) else {
+        return Vec::new();
+    };
+    #[cfg(feature = "config")]
+    if let Ok(value) = toml::from_str::<toml::Value>(&contents)
+        && let Some(ws) = value
+            .get("tool")
+            .and_then(|t| t.get("uv"))
+            .and_then(|u| u.get("workspace"))
+            .and_then(|w| w.as_table())
+    {
+        let includes: Vec<String> = ws
+            .get("members")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let excludes: Vec<String> = ws
+            .get("exclude")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !includes.is_empty() {
+            return expand_member_globs(root, &includes, &excludes, Some("pyproject.toml"));
+        }
+    }
+    let _ = contents;
+    Vec::new()
+}
+
+fn parse_gradle_workspace_members(root: &Path, entries: &RootEntries) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for file in ["settings.gradle.kts", "settings.gradle"] {
+        if !entries.contains(file) {
+            continue;
+        }
+        let Ok(contents) = fs::read_to_string(root.join(file)) else {
+            continue;
+        };
+        for raw in contents.lines() {
+            let line = raw.trim();
+            if line.starts_with("//") || !line.contains("include") {
+                continue;
+            }
+            for token in line.split(['\'', '"']).skip(1).step_by(2) {
+                let rel = token.trim_start_matches(':').replace(':', "/");
+                if !rel.is_empty() {
+                    let candidate = root.join(rel);
+                    if candidate.is_dir() {
+                        out.push(candidate);
+                    }
+                }
+            }
+        }
+        if !out.is_empty() {
+            break;
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn parse_cargo_workspace_members(root: &Path) -> Vec<PathBuf> {

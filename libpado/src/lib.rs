@@ -49,12 +49,13 @@ pub mod vcs;
 
 pub use build::BuildSystem;
 pub use command::{
-    CommandAction, CommandOrigin, CommandSpec, Invocation, resolve_builtin_command,
-    resolve_builtin_command_for,
+    CommandAction, CommandOrigin, CommandSpec, Invocation, discover_tasks,
+    resolve_builtin_command, resolve_builtin_command_for,
 };
 #[cfg(feature = "config")]
 pub use command::{
-    list_commands, resolve_command, resolve_command_full, resolve_command_with_config,
+    list_commands, list_commands_with_registry, resolve_command, resolve_command_full,
+    resolve_command_with_config,
 };
 #[cfg(feature = "config")]
 pub use config::ProjectConfig;
@@ -64,17 +65,23 @@ pub use exclude::{
 };
 pub use index::list_project_files;
 pub use project::{
-    CustomProjectTypeRule, ProjectInfo, ProjectRoots, ProjectType, RootEntries, WorkspaceKind,
-    WorkspaceLayout, WorkspaceMember, collect_effective_markers, contains_project_file,
-    contains_project_file_with_markers, default_project_markers, detect_monorepo,
-    detect_project_type, detect_project_type_names, detect_project_types,
-    detect_project_types_from_entries, detect_workspace_kind, detect_workspace_kind_from_entries,
-    discover_projects, discover_projects_with_markers, discover_subprojects, find_project_root,
+    BUILTIN_DETECTORS, CustomProjectTypeRule, DetectionEvidence, DetectionResult, DetectorCategory,
+    DetectorCommand, DetectorDefinition, DetectorId, DetectorRegistry, DetectorSource,
+    MAX_MANIFEST_BYTES, ManifestCache, ManifestPredicate, MatchHit, MatchRule, ProjectInfo,
+    ProjectRoots, ProjectType, RootEntries, StaticDetectorDef, StaticManifestPredicate,
+    WorkspaceKind, WorkspaceLayout, WorkspaceMember, collect_effective_markers,
+    contains_project_file, contains_project_file_with_markers, default_project_markers,
+    detect_monorepo, detect_project, detect_project_type, detect_project_type_names,
+    detect_project_types, detect_project_types_from_entries, detect_workspace_kind,
+    detect_workspace_kind_from_entries, discover_projects, discover_projects_with_markers,
+    discover_subprojects, evaluate_manifest_predicate, evaluate_match_rule, find_project_root,
     find_project_root_with_markers, find_workspace_root, find_workspace_root_with_markers,
     get_project_info, inspect_project, inspect_project_root, inspect_project_root_with_entries,
-    inspect_workspace, is_project_root, is_project_root_with_markers, matches_markers,
-    resolve_declared_members, resolve_nearest_package, resolve_nearest_package_with_markers,
-    resolve_roots, resolve_roots_with_markers, validate_project_type_rules,
+    inspect_workspace, is_project_root, is_project_root_with_markers, json_has_key_path,
+    matches_markers, resolve_declared_members, resolve_nearest_package,
+    resolve_nearest_package_with_markers, resolve_roots, resolve_roots_with_markers,
+    toml_has_key_path, toml_key_equals, validate_detector_definitions, validate_detector_id,
+    validate_project_type_rules, yaml_has_top_level_key,
 };
 #[cfg(feature = "persistence-json")]
 pub use registry::JsonProjectStore;
