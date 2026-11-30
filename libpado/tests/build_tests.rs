@@ -207,7 +207,7 @@ fn test_build_system_terraform() {
     assert_eq!(build_sys, BuildSystem::Terraform);
     assert_eq!(build_sys.build_command(), Some("terraform plan"));
     assert_eq!(build_sys.test_command(), Some("terraform validate"));
-    assert_eq!(build_sys.run_command(), Some("terraform apply"));
+    assert_eq!(build_sys.run_command(), None);
 }
 
 #[test]

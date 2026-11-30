@@ -406,8 +406,32 @@ fn test_is_project_root_glob_markers() {
 #[test]
 fn test_is_project_root_directory_and_nested_markers() {
     let dir_marker = TempDir::new().unwrap();
-    fs::create_dir(dir_marker.path().join(".github")).unwrap();
+    fs::create_dir(dir_marker.path().join("App.xcodeproj")).unwrap();
     assert!(is_project_root(dir_marker.path()));
+
+    // Auxiliary entries like `.github`, `.editorconfig`, `.venv`, and lockfiles alone
+    // must NOT establish a project root.
+    for aux_dir in [".github", ".venv", ".vscode", ".idea"] {
+        let aux = TempDir::new().unwrap();
+        fs::create_dir(aux.path().join(aux_dir)).unwrap();
+        assert!(
+            !is_project_root(aux.path()),
+            "auxiliary directory {aux_dir} must not establish a project root"
+        );
+    }
+    for aux_file in [".editorconfig", "Cargo.lock", "package-lock.json", "yarn.lock"] {
+        let aux = TempDir::new().unwrap();
+        fs::write(aux.path().join(aux_file), "").unwrap();
+        assert!(
+            !is_project_root(aux.path()),
+            "auxiliary file {aux_file} must not establish a project root"
+        );
+    }
+
+    // Explicit `.pado.toml` must establish a project root.
+    let pado_dir = TempDir::new().unwrap();
+    fs::write(pado_dir.path().join(".pado.toml"), "").unwrap();
+    assert!(is_project_root(pado_dir.path()));
 
     let nested_marker = TempDir::new().unwrap();
     fs::create_dir_all(nested_marker.path().join("debian")).unwrap();
