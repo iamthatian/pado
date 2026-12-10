@@ -1,5 +1,5 @@
 -- Run with:
---   nvim --headless -u NONE -c "set rtp+=." -c "runtime plugin/pado.lua" -l tests/pado_spec.lua
+--   nvim --headless -u NONE -c "set rtp+=nvim" -c "runtime plugin/pado.lua" -l nvim/tests/pado_spec.lua
 
 local passed = 0
 local failed = 0
@@ -100,9 +100,9 @@ test("Related file detection (Rust, Go, TS, Python, C++, Lua)", function()
   assert_true(vim.tbl_contains(cpp_cands, "/tmp/cpp/include/engine.hpp"), "C++ src -> include header")
 
   -- Lua
-  local lua_cands = related.candidates(vim.fs.joinpath(repo_root, "lua", "pado", "init.lua"), repo_root)
+  local lua_cands = related.candidates(vim.fs.joinpath(repo_root, "nvim", "lua", "pado", "init.lua"), vim.fs.joinpath(repo_root, "nvim"))
   assert_true(
-    vim.tbl_contains(lua_cands, vim.fs.normalize(vim.fs.joinpath(repo_root, "tests", "init_spec.lua"))),
+    vim.tbl_contains(lua_cands, vim.fs.normalize(vim.fs.joinpath(repo_root, "nvim", "tests", "init_spec.lua"))),
     "Lua -> spec"
   )
 end)

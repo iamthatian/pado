@@ -33,17 +33,29 @@ function M.resolve_bin(name)
     return name
   end
 
-  -- During local development, fall back to cargo target binaries in the plugin repo
+  -- During local development, fall back to the freshest cargo target binary in the repo
   local root = plugin_root()
   if root and (name == "pado" or name == "padofetch") then
+    local repo_root = vim.fs.dirname(root)
     local candidates = {
+      vim.fs.joinpath(repo_root, "target", "release", name),
+      vim.fs.joinpath(repo_root, "target", "debug", name),
       vim.fs.joinpath(root, "target", "release", name),
       vim.fs.joinpath(root, "target", "debug", name),
     }
+    local best, best_mtime = nil, -1
     for _, candidate in ipairs(candidates) do
       if vim.fn.executable(candidate) == 1 then
-        return candidate
+        local st = vim.uv.fs_stat(candidate)
+        local mtime = (st and st.mtime and st.mtime.sec) or 0
+        if mtime > best_mtime then
+          best = candidate
+          best_mtime = mtime
+        end
       end
+    end
+    if best then
+      return best
     end
   end
 
