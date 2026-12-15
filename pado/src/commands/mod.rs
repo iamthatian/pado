@@ -34,6 +34,7 @@ Project Management:
   clear        Clear all known projects
   cleanup      Remove missing/non-existent projects
   discover     Discover projects recursively
+  import       Import projects from zoxide or projectile
 
 Build & Execution:
   build        Build the current project (autodetects or uses .pado.toml)
@@ -185,6 +186,15 @@ pub enum Commands {
         depth: usize,
     },
 
+    #[command(display_order = 40)]
+    Import {
+        #[arg(long)]
+        from: String,
+        path: Option<PathBuf>,
+        #[arg(long)]
+        merge: bool,
+    },
+
     #[command(display_order = 50)]
     Config {
         #[arg(long)]
@@ -204,6 +214,7 @@ mod build_cmd;
 mod config_cmd;
 mod doctor;
 mod files;
+mod import;
 mod info;
 mod init;
 mod list;
@@ -271,6 +282,7 @@ impl Run for Commands {
             Commands::Clear => remove::run_clear(),
             Commands::Cleanup => remove::run_cleanup(),
             Commands::Discover { path, depth } => remove::run_discover(path, depth),
+            Commands::Import { from, path, merge } => import::run_import(from, path, merge),
             Commands::List {
                 json,
                 verbose,

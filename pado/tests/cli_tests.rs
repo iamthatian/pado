@@ -75,6 +75,67 @@ fn test_cli_build_test_run_exec_files_and_type_from_subdir() {
 }
 
 #[test]
+fn test_cli_import_zoxide_and_projectile() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let cfg = tmp.path().join("cfg");
+
+    let real_proj = tmp.path().join("real-proj");
+    let non_proj = tmp.path().join("plain-dir");
+    fs::create_dir(&real_proj).unwrap();
+    fs::create_dir(&non_proj).unwrap();
+    fs::write(real_proj.join("Cargo.toml"), "").unwrap();
+
+    let zoxide_dump = tmp.path().join("zoxide.txt");
+    fs::write(
+        &zoxide_dump,
+        format!(
+            "  42.5 {}\n  10.0 {}\n   5.0 {}\n",
+            real_proj.display(),
+            non_proj.display(),
+            tmp.path().join("does-not-exist").display()
+        ),
+    )
+    .unwrap();
+
+    let imp_z = pd_cmd(&data, &cfg)
+        .args(["import", "--from", "zoxide"])
+        .arg(&zoxide_dump)
+        .output()
+        .unwrap();
+    assert!(imp_z.status.success());
+    assert!(String::from_utf8_lossy(&imp_z.stdout).contains("Imported 1 project(s)"));
+
+    let q = pd_cmd(&data, &cfg)
+        .args(["query", "--score", "real"])
+        .output()
+        .unwrap();
+    assert!(q.status.success());
+    assert!(String::from_utf8_lossy(&q.stdout).contains("real-proj"));
+
+    // Projectile import
+    let data2 = tmp.path().join("data2");
+    let eld = tmp.path().join("projectile-bookmarks.eld");
+    fs::write(
+        &eld,
+        format!(
+            ";; -*- coding: utf-8 -*-\n(\"{}/\" \"{}\")\n",
+            real_proj.display(),
+            tmp.path().join("missing").display()
+        ),
+    )
+    .unwrap();
+
+    let imp_p = pd_cmd(&data2, &cfg)
+        .args(["import", "--from", "projectile"])
+        .arg(&eld)
+        .output()
+        .unwrap();
+    assert!(imp_p.status.success());
+    assert!(String::from_utf8_lossy(&imp_p.stdout).contains("Imported 1 project(s)"));
+}
+
+#[test]
 fn test_cli_doctor_and_completions() {
     let tmp = TempDir::new().unwrap();
     let data = tmp.path().join("data");
