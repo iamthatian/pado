@@ -40,10 +40,10 @@ pub fn run_exec_all(command: Vec<String>, tag: Option<String>) -> Result<()> {
     println!("Executing '{}' in {} projects...\n", cmd, projects.len());
 
     for project in projects {
-        if let Some(ref filter_tag) = tag {
-            if &project.project_type != filter_tag {
-                continue;
-            }
+        if let Some(ref filter_tag) = tag
+            && &project.project_type != filter_tag
+        {
+            continue;
         }
 
         println!("==> {} ({})", project.name, project.path.display());
