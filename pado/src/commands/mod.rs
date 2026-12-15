@@ -8,37 +8,51 @@ pub trait Run {
 
 #[derive(Parser)]
 #[command(name = "pd")]
-#[command(about = "Find project root and perform project-aware operations")]
+#[command(version)]
+#[command(about = "A tidal flow through your projects — project-aware navigation and tooling")]
 #[command(after_help = "Use 'pd <command> --help' for more information on a specific command.")]
 #[command(help_template = "\
 {about-with-newline}
 {usage-heading} {usage}
 
-{before-help}Shell Integration:
-  init      Output shell integration script
-  prompt    Get prompt string for shell integration
+{before-help}Navigation & Query:
+  query        Query tracked projects using frecency & keyword matching
+  switch       Interactive project switcher (fzf)
+  recent       Show recently accessed projects
 
-Project Information:
-  type      Detect and print project type
+Shell Integration:
+  init         Output shell integration script (zsh, bash, fish, nushell, powershell)
+  prompt       Get prompt string for shell integration
+  completions  Generate shell completion scripts
 
 Project Management:
-  list      List all known projects
-  switch    Interactive project switcher
-  recent    Show recent projects
-  stats     Show project statistics
-  star      Star/unstar a project
-  add       Add project to known projects list
-  remove    Remove project(s) from list
-  clear     Clear all known projects
-  cleanup   Remove missing/non-existent projects
-  discover  Discover projects recursively
+  list         List all known projects
+  stats        Show project statistics
+  star         Star/unstar a project
+  add          Add or bump project in known projects list
+  remove       Remove project(s) from list
+  clear        Clear all known projects
+  cleanup      Remove missing/non-existent projects
+  discover     Discover projects recursively
+  import       Import projects from zoxide or projectile
 
-Custom Commands:
-  exec      Execute a custom command from .pd.toml
-  exec-all  Execute command in all tracked projects
+Build & Execution:
+  build        Build the current project (autodetects or uses .pado.toml)
+  test         Test the current project (autodetects or uses .pado.toml)
+  run          Run the current project (autodetects or uses .pado.toml)
+  exec         Execute a custom command from .pado.toml
+  exec-all     Execute command in all tracked projects
 
-Configuration:
-  config    Show or edit configuration
+Project Insight:
+  type         Detect and print project type
+  files        List project files respecting .gitignore
+  find         Find project files matching a pattern
+  search       Search project contents with ripgrep
+  tree         Show project directory tree
+
+Configuration & Diagnostics:
+  config       Show or edit configuration
+  doctor       Check pado configuration, data store, and integrations
 
 {options}{after-help}
 ")]
@@ -50,16 +64,91 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Commands {
     #[command(display_order = 1)]
-    Init,
+    Query {
+        keywords: Vec<String>,
+        #[arg(long, short)]
+        list: bool,
+        #[arg(long, short)]
+        score: bool,
+        #[arg(long, short)]
+        interactive: bool,
+        #[arg(long)]
+        exclude: Option<PathBuf>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+    },
 
     #[command(display_order = 2)]
+    Init {
+        shell: Option<String>,
+        #[arg(long, default_value = "p")]
+        cmd: String,
+        #[arg(long)]
+        no_cmd: bool,
+        #[arg(long, default_value = "pwd")]
+        hook: String,
+    },
+
+    #[command(display_order = 3)]
     Prompt,
+
+    #[command(display_order = 4)]
+    Completions { shell: clap_complete::Shell },
 
     #[command(display_order = 10)]
     Type,
 
+    #[command(display_order = 11)]
+    Files {
+        #[arg(long, short)]
+        pattern: Option<String>,
+    },
+
+    #[command(display_order = 12)]
+    Find {
+        pattern: String,
+        #[arg(long)]
+        print: bool,
+    },
+
+    #[command(display_order = 13)]
+    Search { query: String },
+
+    #[command(display_order = 14)]
+    Tree,
+
+    #[command(display_order = 20)]
+    Build {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    #[command(display_order = 21)]
+    Test {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    #[command(display_order = 22)]
+    Run {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    #[command(display_order = 23)]
+    Exec { command: String },
+
+    #[command(display_order = 24)]
+    ExecAll {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+        #[arg(long)]
+        tag: Option<String>,
+    },
+
     #[command(display_order = 30)]
-    #[command(next_help_heading = "Project Management")]
     List {
         #[arg(long)]
         json: bool,
@@ -67,10 +156,14 @@ pub enum Commands {
         verbose: bool,
         #[arg(long)]
         path: bool,
+        #[arg(long, short)]
+        score: bool,
         #[arg(long)]
         sort_by: Option<String>,
         #[arg(long)]
         starred: bool,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
     },
 
     #[command(display_order = 31)]
@@ -79,6 +172,8 @@ pub enum Commands {
         recent: bool,
         #[arg(long)]
         starred: bool,
+        #[arg(long)]
+        print_only: bool,
     },
 
     #[command(display_order = 32)]
@@ -98,7 +193,13 @@ pub enum Commands {
     },
 
     #[command(display_order = 35)]
-    Add { path: Option<PathBuf> },
+    Add {
+        path: Option<PathBuf>,
+        #[arg(long, short)]
+        quiet: bool,
+        #[arg(long)]
+        score: Option<f64>,
+    },
 
     #[command(display_order = 36)]
     Remove {
@@ -108,7 +209,10 @@ pub enum Commands {
     },
 
     #[command(display_order = 37)]
-    Clear,
+    Clear {
+        #[arg(long, short)]
+        yes: bool,
+    },
 
     #[command(display_order = 38)]
     Cleanup,
@@ -121,14 +225,12 @@ pub enum Commands {
     },
 
     #[command(display_order = 40)]
-    Exec { command: String },
-
-    #[command(display_order = 41)]
-    ExecAll {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        command: Vec<String>,
+    Import {
         #[arg(long)]
-        tag: Option<String>,
+        from: String,
+        path: Option<PathBuf>,
+        #[arg(long)]
+        merge: bool,
     },
 
     #[command(display_order = 50)]
@@ -140,14 +242,21 @@ pub enum Commands {
         #[arg(long)]
         show: bool,
     },
+
+    #[command(display_order = 51)]
+    Doctor,
 }
 
 mod add;
 mod build_cmd;
 mod config_cmd;
+mod doctor;
+mod files;
+mod import;
 mod info;
 mod init;
 mod list;
+mod query;
 mod remove;
 
 impl Run for Cli {
@@ -158,20 +267,18 @@ impl Run for Cli {
                 use anyhow::Context;
                 use std::env;
 
+                let config = pado::GlobalConfig::load().unwrap_or_default();
                 let cwd = env::current_dir().context("failed to get current directory")?;
 
-                let root = libpado::find_project_root(&cwd).context("no project root found")?;
+                let root =
+                    libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
+                        .context("no project root found")?;
 
-                if let Ok(mut list) = pado::load_project_list() {
-                    let key = root.to_string_lossy().to_string();
-                    let exists = list.projects.contains_key(&key);
-
-                    if exists {
-                        list.update_access_time(&root);
-                    } else {
-                        let _ = list.add_project(root.clone());
-                    }
-
+                if config.behavior.auto_add_on_cd
+                    && !pado::is_excluded(&root, &config.effective_exclude_dirs())
+                    && let Ok(mut list) = pado::load_project_list()
+                {
+                    let _ = list.add_or_bump(root.clone(), 1.0, config.effective_max_age());
                     let _ = pado::save_project_list(&list);
                 }
 
@@ -185,28 +292,66 @@ impl Run for Cli {
 impl Run for Commands {
     fn run(self) -> Result<()> {
         match self {
-            Commands::Init => init::run_init(),
+            Commands::Query {
+                keywords,
+                list,
+                score,
+                interactive,
+                exclude,
+                project_type,
+                starred,
+            } => query::run_query(query::QueryCliArgs {
+                keywords,
+                list,
+                score,
+                interactive,
+                exclude,
+                project_type,
+                starred,
+            }),
+            Commands::Init {
+                shell,
+                cmd,
+                no_cmd,
+                hook,
+            } => init::run_init(shell, cmd, no_cmd, hook),
             Commands::Prompt => init::run_prompt(),
-            Commands::Add { path } => add::run_add(path),
+            Commands::Completions { shell } => init::run_completions(shell),
+            Commands::Add { path, quiet, score } => add::run_add(path, quiet, score),
             Commands::Star { path, unstar } => add::run_star(path, unstar),
             Commands::Remove { path, all } => remove::run_remove(path, all),
-            Commands::Clear => remove::run_clear(),
+            Commands::Clear { yes } => remove::run_clear(yes),
             Commands::Cleanup => remove::run_cleanup(),
             Commands::Discover { path, depth } => remove::run_discover(path, depth),
+            Commands::Import { from, path, merge } => import::run_import(from, path, merge),
             Commands::List {
                 json,
                 verbose,
                 path,
+                score,
                 sort_by,
                 starred,
-            } => list::run_list(json, verbose, path, sort_by, starred),
+                project_type,
+            } => list::run_list(json, verbose, path, score, sort_by, starred, project_type),
             Commands::Recent { limit } => list::run_recent(limit),
             Commands::Stats => list::run_stats(),
-            Commands::Switch { recent, starred } => list::run_switch(recent, starred),
+            Commands::Switch {
+                recent,
+                starred,
+                print_only,
+            } => list::run_switch(recent, starred, print_only),
             Commands::Type => info::run_type(),
+            Commands::Files { pattern } => files::run_files(pattern),
+            Commands::Find { pattern, print } => files::run_find(pattern, print),
+            Commands::Search { query } => files::run_search(query),
+            Commands::Tree => files::run_tree(),
+            Commands::Build { args } => build_cmd::run_build(args),
+            Commands::Test { args } => build_cmd::run_test(args),
+            Commands::Run { args } => build_cmd::run_run(args),
             Commands::Exec { command } => build_cmd::run_exec(command),
             Commands::ExecAll { command, tag } => build_cmd::run_exec_all(command, tag),
             Commands::Config { path, edit, show } => config_cmd::run_config(path, edit, show),
+            Commands::Doctor => doctor::run_doctor(),
         }
     }
 }
