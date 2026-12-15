@@ -1,3 +1,39 @@
+//! Fast, zero-allocation project root detection, ecosystem identification, and build-system discovery.
+//!
+//! # Examples
+//!
+//! Detect a project root and its build system from a nested subdirectory:
+//! ```
+//! use libpado::{BuildSystem, ProjectType, detect_project_types, find_project_root};
+//! use std::fs;
+//!
+//! let tmp = tempfile::tempdir().unwrap();
+//! let root = tmp.path().join("demo");
+//! let nested = root.join("src").join("nested");
+//! fs::create_dir_all(&nested).unwrap();
+//! fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+//!
+//! let found = find_project_root(&nested).unwrap();
+//! assert_eq!(found, root);
+//! assert!(detect_project_types(&found).contains(&ProjectType::Rust));
+//! assert_eq!(BuildSystem::detect(&found), BuildSystem::Cargo);
+//! ```
+//!
+//! Discover projects using custom workspace markers:
+//! ```
+//! use libpado::discover_projects_with_markers;
+//! use std::fs;
+//!
+//! let tmp = tempfile::tempdir().unwrap();
+//! let proj = tmp.path().join("custom-app");
+//! fs::create_dir(&proj).unwrap();
+//! fs::write(proj.join(".workspace-root"), "").unwrap();
+//!
+//! let markers = vec![".workspace-root".to_string()];
+//! let discovered = discover_projects_with_markers(tmp.path(), 2, &markers).unwrap();
+//! assert_eq!(discovered, vec![proj]);
+//! ```
+
 pub mod build;
 pub mod error;
 pub mod project;
