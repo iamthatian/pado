@@ -4,7 +4,7 @@ use tempfile::TempDir;
 #[test]
 fn test_global_config_load_default() {
     let config = GlobalConfig::default();
-    assert_eq!(config.defaults.sort_order, "time");
+    assert_eq!(config.defaults.sort_order, "frecency");
     assert_eq!(config.defaults.recent_limit, 10);
 }
 
@@ -34,7 +34,7 @@ fn test_custom_markers() {
     config.markers.additional.push(".mymarker".to_string());
 
     let markers = config.get_all_markers();
-    assert!(markers.iter().any(|&m| m == ".mymarker"));
-    assert!(markers.iter().any(|&m| m == ".git"));
-    assert!(markers.iter().any(|&m| m == "Cargo.toml"));
+    assert!(markers.contains(&".mymarker"));
+    assert!(markers.contains(&".git"));
+    assert!(markers.contains(&"Cargo.toml"));
 }
