@@ -746,20 +746,16 @@ pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<Path
         .git_ignore(true)
         .build()
     {
-        let entry = result.map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::Other,
-                format!("walking project files: {}", e),
-            )
-        })?;
+        let entry =
+            result.map_err(|e| io::Error::other(format!("walking project files: {}", e)))?;
 
         if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
             let path = entry.path().to_path_buf();
             if let Some(matcher) = &matcher {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if matcher.is_match(name) {
-                        files.push(path);
-                    }
+                if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    && matcher.is_match(name)
+                {
+                    files.push(path);
                 }
             } else {
                 files.push(path);
@@ -799,7 +795,7 @@ pub fn discover_subprojects(root: &Path, max_depth: usize) -> Vec<PathBuf> {
 }
 
 pub fn discover_projects(search_path: &Path, max_depth: usize) -> Result<Vec<PathBuf>, PadoError> {
-    scan_projects(search_path, max_depth, |p| is_project_root(p))
+    scan_projects(search_path, max_depth, is_project_root)
 }
 
 fn scan_projects<F>(
@@ -823,12 +819,8 @@ where
         .build();
 
     for result in walker {
-        let entry = result.map_err(|e| {
-            std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("walking project tree: {}", e),
-            )
-        })?;
+        let entry =
+            result.map_err(|e| std::io::Error::other(format!("walking project tree: {}", e)))?;
         let path = entry.path();
 
         if path == root {
