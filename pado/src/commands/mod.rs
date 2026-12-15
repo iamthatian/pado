@@ -21,7 +21,7 @@ pub trait Run {
   recent       Show recently accessed projects
 
 Shell Integration:
-  init         Output shell integration script
+  init         Output shell integration script (zsh, bash, fish, nushell, powershell)
   prompt       Get prompt string for shell integration
   completions  Generate shell completion scripts
 
@@ -73,7 +73,15 @@ pub enum Commands {
     },
 
     #[command(display_order = 2)]
-    Init,
+    Init {
+        shell: Option<String>,
+        #[arg(long, default_value = "p")]
+        cmd: String,
+        #[arg(long)]
+        no_cmd: bool,
+        #[arg(long, default_value = "pwd")]
+        hook: String,
+    },
 
     #[command(display_order = 3)]
     Prompt,
@@ -237,7 +245,12 @@ impl Run for Commands {
                 project_type,
                 starred,
             }),
-            Commands::Init => init::run_init(),
+            Commands::Init {
+                shell,
+                cmd,
+                no_cmd,
+                hook,
+            } => init::run_init(shell, cmd, no_cmd, hook),
             Commands::Prompt => init::run_prompt(),
             Commands::Completions { shell } => init::run_completions(shell),
             Commands::Add { path, quiet, score } => add::run_add(path, quiet, score),
