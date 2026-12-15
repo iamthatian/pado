@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct LanguageStats {
     pub name: String,
     pub lines: usize,
@@ -55,7 +56,7 @@ pub fn get_language_stats(root: &Path) -> Result<ProjectStats> {
         }
     }
 
-    lang_stats.sort_by(|a, b| b.lines.cmp(&a.lines));
+    lang_stats.sort_by_key(|a| std::cmp::Reverse(a.lines));
 
     Ok(ProjectStats {
         languages: lang_stats,
@@ -67,6 +68,7 @@ pub fn get_language_stats(root: &Path) -> Result<ProjectStats> {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct Contributor {
     pub name: String,
     pub email: String,
@@ -105,36 +107,36 @@ pub fn get_git_stats(root: &Path) -> Result<Option<GitStats>> {
         let platform = repo.rev_walk([head_id]);
         let iter = platform.all().context("failed to walk commits")?;
 
-        for commit_result in iter {
-            if let Ok(commit_info) = commit_result {
-                if let Ok(commit) = commit_info.object() {
-                    total_commits += 1;
+        for commit_info in iter.flatten() {
+            if let Ok(commit) = commit_info.object() {
+                total_commits += 1;
 
-                    if let Ok(author) = commit.author() {
-                        let name = author.name.to_string();
-                        let email = author.email.to_string();
-                        let key = format!("{}:{}", name, email);
+                if let Ok(author) = commit.author() {
+                    let name = author.name.to_string();
+                    let email = author.email.to_string();
+                    let key = format!("{}:{}", name, email);
 
-                        if last_commit_time.is_none() {
-                            last_commit_time = author.time().ok().map(|t| t.seconds);
-                        }
-
-                        contributor_map
-                            .entry(key)
-                            .and_modify(|c| c.commits += 1)
-                            .or_insert(Contributor {
-                                name: name.clone(),
-                                email: email.clone(),
-                                commits: 1,
-                            });
+                    if last_commit_time.is_none()
+                        && let Ok(t) = author.time()
+                    {
+                        last_commit_time = Some(t.seconds);
                     }
+
+                    contributor_map
+                        .entry(key)
+                        .and_modify(|c| c.commits += 1)
+                        .or_insert(Contributor {
+                            name: name.clone(),
+                            email: email.clone(),
+                            commits: 1,
+                        });
                 }
             }
         }
     }
 
     let mut contributors: Vec<_> = contributor_map.into_values().collect();
-    contributors.sort_by(|a, b| b.commits.cmp(&a.commits));
+    contributors.sort_by_key(|a| std::cmp::Reverse(a.commits));
 
     Ok(Some(GitStats {
         contributors,

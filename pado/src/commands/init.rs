@@ -6,7 +6,7 @@ pub fn run_init() -> Result<()> {
 
     let shell_name = shell_path
         .split('/')
-        .last()
+        .next_back()
         .context("invalid $SHELL path")?;
 
     let script = match shell_name {

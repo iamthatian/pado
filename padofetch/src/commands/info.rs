@@ -75,29 +75,26 @@ pub fn run_info() -> Result<()> {
         Err(e) => eprintln!("   Failed to analyze languages: {}", e),
     }
 
-    match get_git_stats(&info.root) {
-        Ok(Some(git_stats)) => {
-            println!("Git Information:");
-            println!("  Total commits: {}", git_stats.total_commits);
+    if let Ok(Some(git_stats)) = get_git_stats(&info.root) {
+        println!("Git Information:");
+        println!("  Total commits: {}", git_stats.total_commits);
 
-            if !git_stats.contributors.is_empty() {
-                println!("  Contributors: {}", git_stats.contributors.len());
-                for contributor in git_stats.contributors.iter().take(5) {
-                    println!(
-                        "    - {} ({} commits)",
-                        contributor.name, contributor.commits
-                    );
-                }
-                if git_stats.contributors.len() > 5 {
-                    println!("    ... and {} more", git_stats.contributors.len() - 5);
-                }
+        if !git_stats.contributors.is_empty() {
+            println!("  Contributors: {}", git_stats.contributors.len());
+            for contributor in git_stats.contributors.iter().take(5) {
+                println!(
+                    "    - {} ({} commits)",
+                    contributor.name, contributor.commits
+                );
             }
-
-            if let Some(last_commit) = git_stats.last_commit_time {
-                println!("  Last commit: {}", format_time_ago(last_commit));
+            if git_stats.contributors.len() > 5 {
+                println!("    ... and {} more", git_stats.contributors.len() - 5);
             }
         }
-        Ok(None) | Err(_) => {}
+
+        if let Some(last_commit) = git_stats.last_commit_time {
+            println!("  Last commit: {}", format_time_ago(last_commit));
+        }
     }
 
     println!();

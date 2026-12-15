@@ -19,16 +19,14 @@ pub struct TrackedProject {
     pub starred: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ProjectList {
     pub projects: HashMap<String, TrackedProject>,
 }
 
 impl ProjectList {
     pub fn new() -> Self {
-        Self {
-            projects: HashMap::new(),
-        }
+        Self::default()
     }
 
     pub fn add_project(&mut self, path: PathBuf) -> Result<(), PadoError> {
@@ -122,8 +120,8 @@ impl ProjectList {
             "name" => {
                 projects.sort_by(|a, b| a.name.cmp(&b.name));
             }
-            "time" | _ => {
-                projects.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+            _ => {
+                projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
             }
         }
         projects
@@ -131,13 +129,13 @@ impl ProjectList {
 
     pub fn get_recent_projects(&self, limit: usize) -> Vec<&TrackedProject> {
         let mut projects: Vec<_> = self.projects.values().collect();
-        projects.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
         projects.into_iter().take(limit).collect()
     }
 
     pub fn get_starred_projects(&self) -> Vec<&TrackedProject> {
         let mut projects: Vec<_> = self.projects.values().filter(|p| p.starred).collect();
-        projects.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        projects.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
         projects
     }
 }
