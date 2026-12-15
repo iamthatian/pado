@@ -143,7 +143,7 @@ pub fn run_stats() -> Result<()> {
     );
 
     let mut sorted_by_access: Vec<_> = projects.clone();
-    sorted_by_access.sort_by(|a, b| b.access_count.cmp(&a.access_count));
+    sorted_by_access.sort_by_key(|a| std::cmp::Reverse(a.access_count));
 
     println!("\nMost Accessed:");
     for project in sorted_by_access.iter().take(10) {
@@ -155,7 +155,7 @@ pub fn run_stats() -> Result<()> {
     }
 
     let mut sorted_by_time: Vec<_> = projects.clone();
-    sorted_by_time.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+    sorted_by_time.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
 
     println!("\nRecently Accessed:");
     for project in sorted_by_time.iter().take(10) {
