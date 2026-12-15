@@ -770,20 +770,21 @@ pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<Path
     Ok(files)
 }
 
-pub fn get_project_info(root: &Path) -> Result<ProjectInfo, PadoError> {
-    let project_types = detect_project_types(root);
-    let monorepo = detect_monorepo(root);
+pub fn get_project_info(start: &Path) -> Result<ProjectInfo, PadoError> {
+    let root = find_project_root(start)?;
+    let project_types = detect_project_types(&root);
+    let monorepo = detect_monorepo(&root);
     let subprojects = if monorepo {
-        discover_subprojects(root, 3)
+        discover_subprojects(&root, 3)
     } else {
         Vec::new()
     };
 
-    let files = list_project_files(root, None)?;
+    let files = list_project_files(&root, None)?;
     let file_count = files.len();
 
     Ok(ProjectInfo {
-        root: root.to_path_buf(),
+        root,
         project_types,
         file_count,
         monorepo,
