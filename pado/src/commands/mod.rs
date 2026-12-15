@@ -29,7 +29,7 @@ Project Management:
   list         List all known projects
   stats        Show project statistics
   star         Star/unstar a project
-  add          Add project to known projects list
+  add          Add or bump project in known projects list
   remove       Remove project(s) from list
   clear        Clear all known projects
   cleanup      Remove missing/non-existent projects
@@ -135,7 +135,13 @@ pub enum Commands {
     },
 
     #[command(display_order = 35)]
-    Add { path: Option<PathBuf> },
+    Add {
+        path: Option<PathBuf>,
+        #[arg(long, short)]
+        quiet: bool,
+        #[arg(long)]
+        score: Option<f64>,
+    },
 
     #[command(display_order = 36)]
     Remove {
@@ -189,20 +195,18 @@ impl Run for Cli {
                 use anyhow::Context;
                 use std::env;
 
+                let config = pado::GlobalConfig::load().unwrap_or_default();
                 let cwd = env::current_dir().context("failed to get current directory")?;
 
-                let root = libpado::find_project_root(&cwd).context("no project root found")?;
+                let root =
+                    libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
+                        .context("no project root found")?;
 
-                if let Ok(mut list) = pado::load_project_list() {
-                    let key = root.to_string_lossy().to_string();
-                    let exists = list.projects.contains_key(&key);
-
-                    if exists {
-                        list.update_access_time(&root);
-                    } else {
-                        let _ = list.add_project(root.clone());
-                    }
-
+                if config.behavior.auto_add_on_cd
+                    && !pado::is_excluded(&root, &config.effective_exclude_dirs())
+                    && let Ok(mut list) = pado::load_project_list()
+                {
+                    let _ = list.add_or_bump(root.clone(), 1.0, config.effective_max_age());
                     let _ = pado::save_project_list(&list);
                 }
 
@@ -236,7 +240,7 @@ impl Run for Commands {
             Commands::Init => init::run_init(),
             Commands::Prompt => init::run_prompt(),
             Commands::Completions { shell } => init::run_completions(shell),
-            Commands::Add { path } => add::run_add(path),
+            Commands::Add { path, quiet, score } => add::run_add(path, quiet, score),
             Commands::Star { path, unstar } => add::run_star(path, unstar),
             Commands::Remove { path, all } => remove::run_remove(path, all),
             Commands::Clear => remove::run_clear(),
