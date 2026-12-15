@@ -35,11 +35,15 @@ Project Management:
   discover     Discover projects recursively
 
 Build & Execution:
+  build        Build the current project (autodetects or uses .pado.toml)
+  test         Test the current project (autodetects or uses .pado.toml)
+  run          Run the current project (autodetects or uses .pado.toml)
   exec         Execute a custom command from .pado.toml
   exec-all     Execute command in all tracked projects
 
 Project Insight:
   type         Detect and print project type
+  files        List project files respecting .gitignore
 
 Configuration & Diagnostics:
   config       Show or edit configuration
@@ -65,6 +69,30 @@ pub enum Commands {
 
     #[command(display_order = 10)]
     Type,
+
+    #[command(display_order = 11)]
+    Files {
+        #[arg(long, short)]
+        pattern: Option<String>,
+    },
+
+    #[command(display_order = 20)]
+    Build {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    #[command(display_order = 21)]
+    Test {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    #[command(display_order = 22)]
+    Run {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 
     #[command(display_order = 23)]
     Exec { command: String },
@@ -157,6 +185,7 @@ mod add;
 mod build_cmd;
 mod config_cmd;
 mod doctor;
+mod files;
 mod info;
 mod init;
 mod list;
@@ -217,6 +246,10 @@ impl Run for Commands {
             Commands::Stats => list::run_stats(),
             Commands::Switch { recent, starred } => list::run_switch(recent, starred),
             Commands::Type => info::run_type(),
+            Commands::Files { pattern } => files::run_files(pattern),
+            Commands::Build { args } => build_cmd::run_build(args),
+            Commands::Test { args } => build_cmd::run_test(args),
+            Commands::Run { args } => build_cmd::run_run(args),
             Commands::Exec { command } => build_cmd::run_exec(command),
             Commands::ExecAll { command, tag } => build_cmd::run_exec_all(command, tag),
             Commands::Config { path, edit, show } => config_cmd::run_config(path, edit, show),
