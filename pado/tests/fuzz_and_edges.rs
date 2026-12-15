@@ -6,6 +6,7 @@ use pado::{
 use proptest::prelude::*;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Mutex;
 use tempfile::TempDir;
 
@@ -173,4 +174,53 @@ fn test_rapid_atomic_saves_leave_zero_residue() {
     }
 
     assert_eq!(entries, vec!["projects.json".to_string()]);
+}
+
+#[test]
+fn test_cli_paths_with_spaces_quotes_and_unicode_roundtrip() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let cfg = tmp.path().join("cfg");
+
+    let tricky = tmp.path().join("it's a 파도 proj");
+    fs::create_dir(&tricky).unwrap();
+    fs::write(tricky.join("Cargo.toml"), "").unwrap();
+    fs::write(
+        tricky.join(".pado.toml"),
+        "[commands]\nbuild = \"echo tricky-built\"\n",
+    )
+    .unwrap();
+
+    let pd = env!("CARGO_BIN_EXE_pd");
+
+    let add = Command::new(pd)
+        .env("PADO_DATA_DIR", &data)
+        .env("PADO_CONFIG_DIR", &cfg)
+        .arg("add")
+        .arg(&tricky)
+        .output()
+        .unwrap();
+    assert!(add.status.success());
+
+    let query = Command::new(pd)
+        .env("PADO_DATA_DIR", &data)
+        .env("PADO_CONFIG_DIR", &cfg)
+        .args(["query", "파도"])
+        .output()
+        .unwrap();
+    assert!(query.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&query.stdout).trim(),
+        tricky.canonicalize().unwrap().to_string_lossy()
+    );
+
+    let build = Command::new(pd)
+        .env("PADO_DATA_DIR", &data)
+        .env("PADO_CONFIG_DIR", &cfg)
+        .current_dir(&tricky)
+        .arg("build")
+        .output()
+        .unwrap();
+    assert!(build.status.success());
+    assert!(String::from_utf8_lossy(&build.stdout).contains("tricky-built"));
 }
