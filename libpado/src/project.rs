@@ -2,7 +2,11 @@ use crate::error::PadoError;
 use globset::{Glob, GlobSetBuilder};
 use ignore::WalkBuilder;
 use phf::{Set, phf_set};
-use std::{collections::HashSet, io, path::{Path, PathBuf}};
+use std::{
+    collections::HashSet,
+    io,
+    path::{Path, PathBuf},
+};
 
 pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // VCS
@@ -743,7 +747,10 @@ pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<Path
         .build()
     {
         let entry = result.map_err(|e| {
-            io::Error::new(io::ErrorKind::Other, format!("walking project files: {}", e))
+            io::Error::new(
+                io::ErrorKind::Other,
+                format!("walking project files: {}", e),
+            )
         })?;
 
         if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
