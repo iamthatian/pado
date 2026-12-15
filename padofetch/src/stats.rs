@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct LanguageStats {
     pub name: String,
@@ -67,7 +68,7 @@ pub fn get_language_stats(root: &Path) -> Result<ProjectStats> {
     })
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct Contributor {
     pub name: String,
@@ -75,8 +76,9 @@ pub struct Contributor {
     pub commits: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct GitStats {
+    pub branch: Option<String>,
     pub contributors: Vec<Contributor>,
     pub total_commits: usize,
     pub last_commit_time: Option<i64>,
@@ -101,6 +103,10 @@ pub fn get_git_stats(root: &Path) -> Result<Option<GitStats>> {
     let mut last_commit_time: Option<i64> = None;
 
     let head = repo.head().context("failed to get HEAD")?;
+    let branch = head
+        .referent_name()
+        .map(|n| n.shorten().to_string())
+        .or_else(|| head.id().map(|id| id.shorten_or_id().to_string()));
 
     if let Some(head_ref) = head.try_into_referent() {
         let head_id = head_ref.id();
@@ -139,6 +145,7 @@ pub fn get_git_stats(root: &Path) -> Result<Option<GitStats>> {
     contributors.sort_by_key(|a| std::cmp::Reverse(a.commits));
 
     Ok(Some(GitStats {
+        branch,
         contributors,
         total_commits,
         last_commit_time,
