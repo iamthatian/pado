@@ -156,12 +156,44 @@ fn bench_list_project_files_with_pattern(c: &mut Criterion) {
     });
 }
 
+fn bench_detect_project_types(c: &mut Criterion) {
+    let temp_dir = TempDir::new().unwrap();
+    fs::write(temp_dir.path().join("Cargo.toml"), "").unwrap();
+    fs::write(temp_dir.path().join("package.json"), "{}").unwrap();
+    fs::create_dir(temp_dir.path().join(".git")).unwrap();
+
+    c.bench_function("detect_project_types", |b| {
+        b.iter(|| {
+            let _ = detect_project_types(black_box(temp_dir.path()));
+        });
+    });
+}
+
+fn bench_contains_project_file_with_markers(c: &mut Criterion) {
+    let temp_dir = TempDir::new().unwrap();
+    for i in 0..20 {
+        fs::write(temp_dir.path().join(format!("file_{i}.txt")), "").unwrap();
+    }
+    fs::write(temp_dir.path().join(".custom-marker"), "").unwrap();
+    let markers = vec![".custom-marker".to_string()];
+
+    c.bench_function("contains_project_file_with_markers", |b| {
+        b.iter(|| {
+            let _ =
+                contains_project_file_with_markers(black_box(temp_dir.path()), black_box(&markers))
+                    .unwrap();
+        });
+    });
+}
+
 criterion_group!(
     benches,
     bench_find_project_root_shallow,
     bench_find_project_root_deep,
     bench_is_project_root,
     bench_detect_project_type,
+    bench_detect_project_types,
+    bench_contains_project_file_with_markers,
     bench_build_system_detect,
     bench_discover_projects_small,
     bench_discover_projects_medium,

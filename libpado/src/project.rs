@@ -3,7 +3,6 @@ use globset::{Glob, GlobSetBuilder};
 use ignore::WalkBuilder;
 use phf::{Set, phf_set};
 use std::{
-    collections::HashSet,
     io,
     path::{Path, PathBuf},
 };
@@ -90,8 +89,6 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     "build.sbt",
     "build.sc",
     "build.mill",
-    "project/build.properties",
-    ".bloop/bloop.settings.json",
 
     // C,C++,Build systems
     "CMakeLists.txt",
@@ -118,13 +115,13 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // Kubernetes,Helm
     "Chart.yaml",
     "kustomization.yaml",
-    ".helm/",
+    ".helm",
 
     // CI/CD
     "ansible.cfg",
     "playbook.yml",
-    ".circleci/",
-    ".github/",
+    ".circleci",
+    ".github",
     ".gitlab-ci.yml",
     ".travis.yml",
     ".jenkinsfile",
@@ -169,26 +166,17 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // .NET,C#
     "global.json",
     "nuget.config",
-    "*.csproj",
-    "*.sln",
-    "*.fsproj",
-    "*.vbproj",
 
     // Haskell
     "stack.yaml",
     "stack.yaml.lock",
-    "*.cabal",
     "cabal.project",
 
     // Terraform
     "main.tf",
-    "*.tf",
     ".terragrunt.hcl",
     "terraform.tfstate",
-    ".terraform/",
-
-    // Lua
-    "*.rockspec",
+    ".terraform",
 
     // Nix
     "flake.lock",
@@ -229,21 +217,34 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // Rails,Grails
     "application.yml",
 
-    // Debian packaging
-    "debian/control",
-
     // Bazel
     "WORKSPACE",
 
     // Miscellaneous,Editors,Environments
-    ".venv/",
-    "env/",
-    ".vscode/",
-    ".idea/",
+    ".venv",
+    "env",
+    ".vscode",
+    ".idea",
     ".editorconfig",
     ".code-workspace",
     ".projectile",
 };
+
+pub static PROJECT_EXTENSIONS: &[&str] = &[
+    ".csproj",
+    ".sln",
+    ".fsproj",
+    ".vbproj",
+    ".cabal",
+    ".tf",
+    ".rockspec",
+];
+
+pub static PROJECT_SUBPATHS: &[&str] = &[
+    "project/build.properties",
+    ".bloop/bloop.settings.json",
+    "debian/control",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectType {
@@ -335,25 +336,75 @@ pub struct ProjectInfo {
     pub subprojects: Vec<PathBuf>,
 }
 
-fn dir_filenames(dir: &Path) -> io::Result<HashSet<String>> {
-    let mut names = HashSet::new();
-    for entry in dir.read_dir()? {
-        let entry = entry?;
-        if let Some(name) = entry.file_name().to_str() {
-            names.insert(name.to_string());
-        }
-    }
-    Ok(names)
+pub fn contains_project_file(dir: &Path) -> io::Result<bool> {
+    contains_project_file_with_markers(dir, &[])
 }
 
-pub fn contains_project_file(dir: &Path) -> io::Result<bool> {
-    let names = dir_filenames(dir)?;
-    Ok(names.iter().any(|n| PROJECT_FILES.contains(n.as_str())))
+/// Checks whether `dir` contains any built-in or user-configured project marker without heap allocations.
+pub fn contains_project_file_with_markers(
+    dir: &Path,
+    additional_markers: &[String],
+) -> io::Result<bool> {
+    let mut has_subpath_custom = false;
+
+    for entry in dir.read_dir()? {
+        let entry = entry?;
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else {
+            continue;
+        };
+
+        if PROJECT_FILES.contains(name) || PROJECT_EXTENSIONS.iter().any(|ext| name.ends_with(ext))
+        {
+            return Ok(true);
+        }
+
+        for marker in additional_markers {
+            let trimmed = marker.trim_end_matches('/');
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.contains('/') {
+                has_subpath_custom = true;
+            } else if let Some(ext) = trimmed.strip_prefix('*') {
+                if name.ends_with(ext) {
+                    return Ok(true);
+                }
+            } else if name == trimmed {
+                return Ok(true);
+            }
+        }
+    }
+
+    if PROJECT_SUBPATHS.iter().any(|sub| dir.join(sub).exists()) {
+        return Ok(true);
+    }
+
+    if has_subpath_custom {
+        for marker in additional_markers {
+            let trimmed = marker.trim_end_matches('/');
+            if trimmed.contains('/') && dir.join(trimmed).exists() {
+                return Ok(true);
+            }
+        }
+    }
+
+    Ok(false)
 }
 
 pub fn find_project_root(start: &Path) -> Result<PathBuf, PadoError> {
+    find_project_root_with_markers(start, &[])
+}
+
+/// Walks ancestors of `start` to find the nearest project root, including custom markers.
+pub fn find_project_root_with_markers(
+    start: &Path,
+    additional_markers: &[String],
+) -> Result<PathBuf, PadoError> {
     for ancestor in start.ancestors() {
-        if contains_project_file(ancestor).map_err(PadoError::Io)? {
+        if contains_project_file_with_markers(ancestor, additional_markers)
+            .map_err(PadoError::Io)?
+        {
             return Ok(ancestor.to_path_buf());
         }
     }
@@ -364,195 +415,218 @@ pub fn is_project_root(path: &Path) -> bool {
     contains_project_file(path).unwrap_or(false)
 }
 
-fn has(root: &Path, file: &str) -> bool {
-    root.join(file).exists()
+/// Checks whether `path` is a project root, including custom markers.
+pub fn is_project_root_with_markers(path: &Path, additional_markers: &[String]) -> bool {
+    contains_project_file_with_markers(path, additional_markers).unwrap_or(false)
 }
 
 fn has_any(root: &Path, files: &[&str]) -> bool {
-    files.iter().any(|f| has(root, f))
+    files.iter().any(|f| root.join(f).exists())
 }
 
 fn has_any_dir(root: &Path, dirs: &[&str]) -> bool {
     dirs.iter().any(|d| root.join(d).is_dir())
 }
 
-fn has_pattern(dir: &Path, pattern: &str) -> bool {
-    let glob = match Glob::new(pattern) {
-        Ok(g) => g,
-        Err(_) => return false,
-    };
-    let matcher = glob.compile_matcher();
-
-    std::fs::read_dir(dir)
-        .ok()
-        .map(|entries| {
-            entries.flatten().any(|e| {
-                e.file_name()
-                    .to_str()
-                    .map(|name| matcher.is_match(name))
-                    .unwrap_or(false)
-            })
-        })
-        .unwrap_or(false)
-}
-
+#[allow(clippy::cognitive_complexity)]
 pub fn detect_project_types(root: &Path) -> Vec<ProjectType> {
-    let mut types = Vec::new();
+    let Ok(entries) = root.read_dir() else {
+        return Vec::new();
+    };
 
-    if has(root, "Cargo.toml") {
+    let mut rust = false;
+    let mut node = false;
+    let mut python = false;
+    let mut go = false;
+    let mut java = false;
+    let mut scala = false;
+    let mut has_bloop_dir = false;
+    let mut gemfile = false;
+    let mut application_yml = false;
+    let mut php = false;
+    let mut elixir = false;
+    let mut swift = false;
+    let mut dotnet = false;
+    let mut haskell = false;
+    let mut ocaml = false;
+    let mut zig = false;
+    let mut terraform = false;
+    let mut lua = false;
+    let mut nix = false;
+    let mut docker = false;
+    let mut bazel = false;
+    let mut c = false;
+    let mut cmake = false;
+    let mut clojure = false;
+    let mut dart = false;
+    let mut elm = false;
+    let mut julia = false;
+    let mut crystal = false;
+    let mut r_lang = false;
+    let mut has_debian_dir = false;
+    let mut emacs = false;
+    let mut git = false;
+
+    for entry in entries.flatten() {
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else {
+            continue;
+        };
+
+        match name {
+            "Cargo.toml" => rust = true,
+            "package.json" | "pnpm-workspace.yaml" | "bun.lockb" => node = true,
+            "uv.lock" | "pyproject.toml" | "setup.py" | "requirements.txt" | "Pipfile"
+            | "Pipfile.lock" => python = true,
+            "go.mod" => go = true,
+            "pom.xml"
+            | "build.gradle"
+            | "build.gradle.kts"
+            | "settings.gradle"
+            | "settings.gradle.kts" => java = true,
+            "build.sbt" => scala = true,
+            ".bloop" => has_bloop_dir = true,
+            "Gemfile" => gemfile = true,
+            "application.yml" => application_yml = true,
+            "composer.json" => php = true,
+            "mix.exs" => elixir = true,
+            "Package.swift" => swift = true,
+            "global.json" => dotnet = true,
+            "stack.yaml" => haskell = true,
+            "dune" | "dune-project" | "opam" => ocaml = true,
+            "build.zig" => zig = true,
+            ".terraform" => terraform = true,
+            "flake.nix" | "default.nix" | "shell.nix" => nix = true,
+            "Dockerfile" | "docker-compose.yml" | "docker-compose.yaml" => docker = true,
+            "WORKSPACE" => bazel = true,
+            "Makefile" | "makefile" | "GNUMakefile" => c = true,
+            "CMakeLists.txt" | "CMakePresets.json" | "CMakeUserPresets.json" => cmake = true,
+            "project.clj" | "deps.edn" | "build.boot" => clojure = true,
+            "pubspec.yaml" => dart = true,
+            "elm.json" => elm = true,
+            "Project.toml" => julia = true,
+            "shard.yml" => crystal = true,
+            "DESCRIPTION" => r_lang = true,
+            "debian" => has_debian_dir = true,
+            "Cask" | "Eask" | "Eldev" | "Eldev-local" => emacs = true,
+            ".git" => git = true,
+            _ => {}
+        }
+
+        if !dotnet
+            && (name.ends_with(".csproj")
+                || name.ends_with(".sln")
+                || name.ends_with(".fsproj")
+                || name.ends_with(".vbproj"))
+        {
+            dotnet = true;
+        }
+        if !haskell && name.ends_with(".cabal") {
+            haskell = true;
+        }
+        if !terraform && name.ends_with(".tf") {
+            terraform = true;
+        }
+        if !lua && name.ends_with(".rockspec") {
+            lua = true;
+        }
+    }
+
+    let mut types = Vec::new();
+    if rust {
         types.push(ProjectType::Rust);
     }
-
-    if has(root, "package.json") || has_any(root, &["pnpm-workspace.yaml", "bun.lockb"]) {
+    if node {
         types.push(ProjectType::Node);
     }
-
-    if has_any(
-        root,
-        &[
-            "uv.lock",
-            "pyproject.toml",
-            "setup.py",
-            "requirements.txt",
-            "Pipfile",
-            "Pipfile.lock",
-        ],
-    ) {
+    if python {
         types.push(ProjectType::Python);
     }
-
-    if has(root, "go.mod") {
+    if go {
         types.push(ProjectType::Go);
     }
-
-    if has(root, "pom.xml")
-        || has_any(
-            root,
-            &[
-                "build.gradle",
-                "build.gradle.kts",
-                "settings.gradle",
-                "settings.gradle.kts",
-            ],
-        )
-    {
+    if java {
         types.push(ProjectType::Java);
     }
-
-    if has(root, "build.sbt") {
+    if scala {
         types.push(ProjectType::Scala);
     }
-
-    if has(root, ".bloop/bloop.settings.json") {
+    if has_bloop_dir && root.join(".bloop/bloop.settings.json").exists() {
         types.push(ProjectType::Kotlin);
     }
-
-    if has(root, "Gemfile") {
-        if has(root, "application.yml") {
+    if gemfile {
+        if application_yml {
             types.push(ProjectType::Rails);
         }
         types.push(ProjectType::Ruby);
     }
-
-    if has(root, "composer.json") {
+    if php {
         types.push(ProjectType::PHP);
     }
-
-    if has(root, "mix.exs") {
+    if elixir {
         types.push(ProjectType::Elixir);
     }
-
-    if has(root, "Package.swift") {
+    if swift {
         types.push(ProjectType::Swift);
     }
-
-    if has(root, "global.json") || has_pattern(root, "*.csproj") || has_pattern(root, "*.sln") {
+    if dotnet {
         types.push(ProjectType::Dotnet);
     }
-
-    if has(root, "stack.yaml") || has_pattern(root, "*.cabal") {
+    if haskell {
         types.push(ProjectType::Haskell);
     }
-
-    if has_any(root, &["dune", "dune-project", "opam"]) {
+    if ocaml {
         types.push(ProjectType::OCaml);
     }
-
-    if has(root, "build.zig") {
+    if zig {
         types.push(ProjectType::Zig);
     }
-
-    if has_pattern(root, "*.tf") || has(root, ".terraform") {
+    if terraform {
         types.push(ProjectType::Terraform);
     }
-
-    if has_pattern(root, "*.rockspec") {
+    if lua {
         types.push(ProjectType::Lua);
     }
-
-    if has_any(root, &["flake.nix", "default.nix", "shell.nix"]) {
+    if nix {
         types.push(ProjectType::Nix);
     }
-
-    if has_any(
-        root,
-        &["Dockerfile", "docker-compose.yml", "docker-compose.yaml"],
-    ) {
+    if docker {
         types.push(ProjectType::Docker);
     }
-
-    if has(root, "WORKSPACE") {
+    if bazel {
         types.push(ProjectType::Bazel);
     }
-
-    if has_any(root, &["Makefile", "makefile", "GNUMakefile"]) {
+    if c {
         types.push(ProjectType::C);
     }
-
-    if has_any(
-        root,
-        &[
-            "CMakeLists.txt",
-            "CMakePresets.json",
-            "CMakeUserPresets.json",
-        ],
-    ) {
+    if cmake {
         types.push(ProjectType::CMake);
     }
-
-    if has_any(root, &["project.clj", "deps.edn", "build.boot"]) {
+    if clojure {
         types.push(ProjectType::Clojure);
     }
-
-    if has(root, "pubspec.yaml") {
+    if dart {
         types.push(ProjectType::Dart);
     }
-
-    if has(root, "elm.json") {
+    if elm {
         types.push(ProjectType::Elm);
     }
-
-    if has(root, "Project.toml") {
+    if julia {
         types.push(ProjectType::Julia);
     }
-
-    if has(root, "shard.yml") {
+    if crystal {
         types.push(ProjectType::Crystal);
     }
-
-    if has(root, "DESCRIPTION") {
+    if r_lang {
         types.push(ProjectType::R);
     }
-
-    if has(root, "debian/control") {
+    if has_debian_dir && root.join("debian/control").exists() {
         types.push(ProjectType::Debian);
     }
-
-    if has_any(root, &["Cask", "Eask", "Eldev", "Eldev-local"]) {
+    if emacs {
         types.push(ProjectType::Emacs);
     }
-
-    if has(root, ".git") {
+    if git {
         types.push(ProjectType::Git);
     }
 
@@ -575,158 +649,11 @@ pub fn detect_monorepo(root: &Path) -> bool {
     ) && has_any_dir(root, &["packages", "apps", "crates", "modules"])
 }
 
-// TODO: Deprecate and make use of detect_project_types
 pub fn detect_project_type(root: &Path) -> ProjectType {
-    if has(root, "Cargo.toml") {
-        return ProjectType::Rust;
-    }
-
-    if has(root, "package.json") || has_any(root, &["pnpm-workspace.yaml", "bun.lockb"]) {
-        return ProjectType::Node;
-    }
-
-    if has_any(
-        root,
-        &[
-            "uv.lock",
-            "pyproject.toml",
-            "setup.py",
-            "requirements.txt",
-            "Pipfile",
-            "Pipfile.lock",
-        ],
-    ) {
-        return ProjectType::Python;
-    }
-
-    if has(root, "go.mod") {
-        return ProjectType::Go;
-    }
-
-    if has(root, "pom.xml")
-        || has_any(
-            root,
-            &[
-                "build.gradle",
-                "build.gradle.kts",
-                "settings.gradle",
-                "settings.gradle.kts",
-            ],
-        )
-    {
-        return ProjectType::Java;
-    }
-    if has(root, "build.sbt") {
-        return ProjectType::Scala;
-    }
-    if has(root, ".bloop/bloop.settings.json") {
-        return ProjectType::Kotlin;
-    }
-
-    if has(root, "Gemfile") {
-        if has(root, "application.yml") {
-            return ProjectType::Rails;
-        }
-        return ProjectType::Ruby;
-    }
-
-    if has(root, "composer.json") {
-        return ProjectType::PHP;
-    }
-
-    if has(root, "mix.exs") {
-        return ProjectType::Elixir;
-    }
-
-    if has(root, "Package.swift") {
-        return ProjectType::Swift;
-    }
-
-    if has(root, "global.json") || has_pattern(root, "*.csproj") || has_pattern(root, "*.sln") {
-        return ProjectType::Dotnet;
-    }
-
-    if has(root, "stack.yaml") || has_pattern(root, "*.cabal") {
-        return ProjectType::Haskell;
-    }
-
-    if has_any(root, &["dune", "dune-project", "opam"]) {
-        return ProjectType::OCaml;
-    }
-
-    if has(root, "build.zig") {
-        return ProjectType::Zig;
-    }
-
-    if has_pattern(root, "*.tf") || has(root, ".terraform") {
-        return ProjectType::Terraform;
-    }
-
-    if has_pattern(root, "*.rockspec") {
-        return ProjectType::Lua;
-    }
-
-    if has_any(root, &["flake.nix", "default.nix", "shell.nix"]) {
-        return ProjectType::Nix;
-    }
-
-    if has_any(
-        root,
-        &["Dockerfile", "docker-compose.yml", "docker-compose.yaml"],
-    ) {
-        return ProjectType::Docker;
-    }
-
-    if has(root, "WORKSPACE") {
-        return ProjectType::Bazel;
-    }
-
-    if has_any(root, &["Makefile", "makefile", "GNUMakefile"]) {
-        return ProjectType::C;
-    }
-    if has_any(
-        root,
-        &[
-            "CMakeLists.txt",
-            "CMakePresets.json",
-            "CMakeUserPresets.json",
-        ],
-    ) {
-        return ProjectType::CMake;
-    }
-
-    if has_any(root, &["project.clj", "deps.edn", "build.boot"]) {
-        return ProjectType::Clojure;
-    }
-
-    if has(root, "pubspec.yaml") {
-        return ProjectType::Dart;
-    }
-    if has(root, "elm.json") {
-        return ProjectType::Elm;
-    }
-    if has(root, "Project.toml") {
-        return ProjectType::Julia;
-    }
-    if has(root, "shard.yml") {
-        return ProjectType::Crystal;
-    }
-    if has(root, "DESCRIPTION") {
-        return ProjectType::R;
-    }
-    if has(root, "debian/control") {
-        return ProjectType::Debian;
-    }
-
-    if has_any(root, &["Cask", "Eask", "Eldev", "Eldev-local"]) {
-        return ProjectType::Emacs;
-    }
-
-    if has(root, ".git") {
-        return ProjectType::Git;
-    }
-
-    ProjectType::Unknown
+    detect_project_types(root)
+        .into_iter()
+        .next()
+        .unwrap_or(ProjectType::Unknown)
 }
 
 pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<PathBuf>, PadoError> {
@@ -746,20 +673,16 @@ pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<Path
         .git_ignore(true)
         .build()
     {
-        let entry = result.map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::Other,
-                format!("walking project files: {}", e),
-            )
-        })?;
+        let entry =
+            result.map_err(|e| io::Error::other(format!("walking project files: {}", e)))?;
 
         if entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
             let path = entry.path().to_path_buf();
             if let Some(matcher) = &matcher {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if matcher.is_match(name) {
-                        files.push(path);
-                    }
+                if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    && matcher.is_match(name)
+                {
+                    files.push(path);
                 }
             } else {
                 files.push(path);
@@ -770,20 +693,21 @@ pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<Path
     Ok(files)
 }
 
-pub fn get_project_info(root: &Path) -> Result<ProjectInfo, PadoError> {
-    let project_types = detect_project_types(root);
-    let monorepo = detect_monorepo(root);
+pub fn get_project_info(start: &Path) -> Result<ProjectInfo, PadoError> {
+    let root = find_project_root(start)?;
+    let project_types = detect_project_types(&root);
+    let monorepo = detect_monorepo(&root);
     let subprojects = if monorepo {
-        discover_subprojects(root, 3)
+        discover_subprojects(&root, 3)
     } else {
         Vec::new()
     };
 
-    let files = list_project_files(root, None)?;
+    let files = list_project_files(&root, None)?;
     let file_count = files.len();
 
     Ok(ProjectInfo {
-        root: root.to_path_buf(),
+        root,
         project_types,
         file_count,
         monorepo,
@@ -799,7 +723,18 @@ pub fn discover_subprojects(root: &Path, max_depth: usize) -> Vec<PathBuf> {
 }
 
 pub fn discover_projects(search_path: &Path, max_depth: usize) -> Result<Vec<PathBuf>, PadoError> {
-    scan_projects(search_path, max_depth, |p| is_project_root(p))
+    discover_projects_with_markers(search_path, max_depth, &[])
+}
+
+/// Discovers project roots under `search_path` up to `max_depth`, including custom markers.
+pub fn discover_projects_with_markers(
+    search_path: &Path,
+    max_depth: usize,
+    additional_markers: &[String],
+) -> Result<Vec<PathBuf>, PadoError> {
+    scan_projects(search_path, max_depth, |p| {
+        is_project_root_with_markers(p, additional_markers)
+    })
 }
 
 fn scan_projects<F>(
@@ -823,12 +758,8 @@ where
         .build();
 
     for result in walker {
-        let entry = result.map_err(|e| {
-            std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("walking project tree: {}", e),
-            )
-        })?;
+        let entry =
+            result.map_err(|e| std::io::Error::other(format!("walking project tree: {}", e)))?;
         let path = entry.path();
 
         if path == root {
