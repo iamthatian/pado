@@ -124,7 +124,6 @@ pub enum Commands {
     },
 
     #[command(display_order = 30)]
-    #[command(next_help_heading = "Project Management")]
     List {
         #[arg(long)]
         json: bool,
@@ -132,10 +131,14 @@ pub enum Commands {
         verbose: bool,
         #[arg(long)]
         path: bool,
+        #[arg(long, short)]
+        score: bool,
         #[arg(long)]
         sort_by: Option<String>,
         #[arg(long)]
         starred: bool,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
     },
 
     #[command(display_order = 31)]
@@ -144,6 +147,8 @@ pub enum Commands {
         recent: bool,
         #[arg(long)]
         starred: bool,
+        #[arg(long)]
+        print_only: bool,
     },
 
     #[command(display_order = 32)]
@@ -179,7 +184,10 @@ pub enum Commands {
     },
 
     #[command(display_order = 37)]
-    Clear,
+    Clear {
+        #[arg(long, short)]
+        yes: bool,
+    },
 
     #[command(display_order = 38)]
     Cleanup,
@@ -272,19 +280,25 @@ impl Run for Commands {
             Commands::Add { path, quiet, score } => add::run_add(path, quiet, score),
             Commands::Star { path, unstar } => add::run_star(path, unstar),
             Commands::Remove { path, all } => remove::run_remove(path, all),
-            Commands::Clear => remove::run_clear(),
+            Commands::Clear { yes } => remove::run_clear(yes),
             Commands::Cleanup => remove::run_cleanup(),
             Commands::Discover { path, depth } => remove::run_discover(path, depth),
             Commands::List {
                 json,
                 verbose,
                 path,
+                score,
                 sort_by,
                 starred,
-            } => list::run_list(json, verbose, path, sort_by, starred),
+                project_type,
+            } => list::run_list(json, verbose, path, score, sort_by, starred, project_type),
             Commands::Recent { limit } => list::run_recent(limit),
             Commands::Stats => list::run_stats(),
-            Commands::Switch { recent, starred } => list::run_switch(recent, starred),
+            Commands::Switch {
+                recent,
+                starred,
+                print_only,
+            } => list::run_switch(recent, starred, print_only),
             Commands::Type => info::run_type(),
             Commands::Files { pattern } => files::run_files(pattern),
             Commands::Build { args } => build_cmd::run_build(args),
