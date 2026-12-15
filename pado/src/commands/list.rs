@@ -1,47 +1,73 @@
 use anyhow::{Context, Result};
+use chrono::Utc;
 use std::env;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio, exit};
 
 fn get_current_project_root() -> Option<PathBuf> {
-    env::current_dir()
-        .ok()
-        .and_then(|cwd| libpado::find_project_root(&cwd).ok())
+    let config = pado::GlobalConfig::load().unwrap_or_default();
+    env::current_dir().ok().and_then(|cwd| {
+        libpado::find_project_root_with_markers(&cwd, &config.markers.additional).ok()
+    })
 }
 
 pub fn run_list(
     json: bool,
     verbose: bool,
     path: bool,
+    score: bool,
     sort_by: Option<String>,
     starred: bool,
+    project_type: Option<String>,
 ) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
     let list = pado::load_project_list().context("failed to load project list")?;
 
     let sort_order = sort_by.as_ref().unwrap_or(&config.defaults.sort_order);
 
-    let projects = if starred {
+    let projects: Vec<_> = if starred {
         list.get_starred_projects()
     } else {
         list.get_projects_sorted_by(sort_order)
-    };
+    }
+    .into_iter()
+    .filter(|project| match project_type {
+        Some(ref ptype) => project.project_type.eq_ignore_ascii_case(ptype),
+        None => true,
+    })
+    .collect();
 
     if projects.is_empty() {
         if starred {
             eprintln!("No starred projects. Use 'pd star' to star a project.");
+        } else if let Some(ref ptype) = project_type {
+            eprintln!("No tracked projects matching type '{}'.", ptype);
         } else {
             eprintln!("No projects tracked yet. Use 'pd add' or navigate to a project with 'pd'.");
         }
         return Ok(());
     }
 
+    let now = Utc::now();
+
     if json {
-        println!("{}", serde_json::to_string_pretty(&list)?);
+        if starred || project_type.is_some() {
+            println!("{}", serde_json::to_string_pretty(&projects)?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&list)?);
+        }
     } else if path {
         for project in projects {
-            println!("{}", project.path.display());
+            if score {
+                println!(
+                    "{:7.1} {}",
+                    project.frecency_score(now),
+                    project.path.display()
+                );
+            } else {
+                println!("{}", project.path.display());
+            }
         }
     } else if verbose {
         use comfy_table::Table;
@@ -49,7 +75,13 @@ pub fn run_list(
         let current_root = get_current_project_root();
 
         let mut table = Table::new();
-        table.set_header(vec!["", "Name", "Type", "Path", "Accessed", "Count", "★"]);
+        if score {
+            table.set_header(vec![
+                "", "Name", "Type", "Path", "Accessed", "Count", "Score", "★",
+            ]);
+        } else {
+            table.set_header(vec!["", "Name", "Type", "Path", "Accessed", "Count", "★"]);
+        }
 
         for project in projects {
             let last_accessed = project.last_accessed.format("%Y-%m-%d %H:%M").to_string();
@@ -59,15 +91,28 @@ pub fn run_list(
             } else {
                 ""
             };
-            table.add_row(vec![
-                current_marker,
-                &project.name,
-                &project.project_type,
-                &project.path.display().to_string(),
-                &last_accessed,
-                &project.access_count.to_string(),
-                star,
-            ]);
+            if score {
+                table.add_row(vec![
+                    current_marker.to_string(),
+                    project.name.clone(),
+                    project.project_type.clone(),
+                    project.path.display().to_string(),
+                    last_accessed,
+                    project.access_count.to_string(),
+                    format!("{:.1}", project.frecency_score(now)),
+                    star.to_string(),
+                ]);
+            } else {
+                table.add_row(vec![
+                    current_marker.to_string(),
+                    project.name.clone(),
+                    project.project_type.clone(),
+                    project.path.display().to_string(),
+                    last_accessed,
+                    project.access_count.to_string(),
+                    star.to_string(),
+                ]);
+            }
         }
 
         println!("{}", table);
@@ -81,14 +126,26 @@ pub fn run_list(
                 "  "
             };
             let star = if project.starred { "★ " } else { "" };
-            println!(
-                "{}{}{}\t{}\t{}",
-                current_marker,
-                star,
-                project.name,
-                project.project_type,
-                project.path.display()
-            );
+            if score {
+                println!(
+                    "{:7.1} {}{}{}\t{}\t{}",
+                    project.frecency_score(now),
+                    current_marker,
+                    star,
+                    project.name,
+                    project.project_type,
+                    project.path.display()
+                );
+            } else {
+                println!(
+                    "{}{}{}\t{}\t{}",
+                    current_marker,
+                    star,
+                    project.name,
+                    project.project_type,
+                    project.path.display()
+                );
+            }
         }
     }
     Ok(())
@@ -143,7 +200,7 @@ pub fn run_stats() -> Result<()> {
     );
 
     let mut sorted_by_access: Vec<_> = projects.clone();
-    sorted_by_access.sort_by(|a, b| b.access_count.cmp(&a.access_count));
+    sorted_by_access.sort_by_key(|a| std::cmp::Reverse(a.access_count));
 
     println!("\nMost Accessed:");
     for project in sorted_by_access.iter().take(10) {
@@ -155,7 +212,7 @@ pub fn run_stats() -> Result<()> {
     }
 
     let mut sorted_by_time: Vec<_> = projects.clone();
-    sorted_by_time.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+    sorted_by_time.sort_by_key(|a| std::cmp::Reverse(a.last_accessed));
 
     println!("\nRecently Accessed:");
     for project in sorted_by_time.iter().take(10) {
@@ -181,9 +238,9 @@ pub fn run_stats() -> Result<()> {
     Ok(())
 }
 
-pub fn run_switch(recent: bool, starred: bool) -> Result<()> {
+pub fn run_switch(recent: bool, starred: bool, print_only: bool) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let list = pado::load_project_list().context("failed to load project list")?;
+    let mut list = pado::load_project_list().context("failed to load project list")?;
 
     let projects = if starred {
         list.get_starred_projects()
@@ -209,6 +266,8 @@ pub fn run_switch(recent: bool, starred: bool) -> Result<()> {
     let mut fzf = Command::new("fzf")
         .arg("--height=40%")
         .arg("--reverse")
+        .arg("--delimiter=\t")
+        .arg("--with-nth=1,2,3")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -240,8 +299,18 @@ pub fn run_switch(recent: bool, starred: bool) -> Result<()> {
         let selection = String::from_utf8_lossy(&output.stdout);
         if let Some(path) = selection.split('\t').nth(2) {
             let path = path.trim();
-            println!("cd \"{}\"", path);
+            let selected_path = PathBuf::from(path);
+            let _ = list.add_or_bump(selected_path, 1.0, config.effective_max_age());
+            let _ = pado::save_project_list(&list);
+
+            if print_only {
+                println!("{}", path);
+            } else {
+                println!("cd '{}'", path.replace('\'', "'\\''"));
+            }
         }
+    } else {
+        exit(output.status.code().unwrap_or(1));
     }
     Ok(())
 }

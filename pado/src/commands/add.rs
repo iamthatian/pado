@@ -3,43 +3,73 @@ use std::env;
 use std::path::PathBuf;
 use std::process::exit;
 
-pub fn run_add(path: Option<PathBuf>) -> Result<()> {
+pub fn run_add(path: Option<PathBuf>, quiet: bool, score: Option<f64>) -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
-    let mut list = pado::load_project_list().context("failed to load project list")?;
+    let excludes = config.effective_exclude_dirs();
 
-    let project_path = if let Some(p) = path {
-        p
-    } else {
-        let cwd = env::current_dir().context("failed to get current directory")?;
-        libpado::find_project_root(&cwd).context("no project root found")?
+    let target = match path {
+        Some(p) => p,
+        None => env::current_dir().context("failed to get current directory")?,
     };
 
-    list.add_project(project_path.clone())
+    if !target.exists() {
+        if quiet {
+            return Ok(());
+        }
+        anyhow::bail!("path does not exist: {}", target.display());
+    }
+
+    let root = match libpado::find_project_root_with_markers(&target, &config.markers.additional) {
+        Ok(r) => r,
+        Err(_) if quiet => return Ok(()),
+        Err(e) => return Err(e).context("no project root found"),
+    };
+
+    if pado::is_excluded(&root, &excludes) {
+        if quiet {
+            return Ok(());
+        }
+        anyhow::bail!("path is excluded: {}", root.display());
+    }
+
+    let mut list = pado::load_project_list().context("failed to load project list")?;
+    let was_present = list.projects.contains_key(&pado::normalize_key(&root));
+
+    let delta = score.unwrap_or(1.0);
+    list.add_or_bump(root.clone(), delta, config.effective_max_age())
         .context("failed to add project")?;
 
-    if config.behavior.auto_star_on_add {
-        list.set_star(&project_path, true);
-    }
+    let starred_now = if !was_present && config.behavior.auto_star_on_add {
+        list.set_star(&root, true);
+        true
+    } else {
+        false
+    };
 
     pado::save_project_list(&list).context("failed to save project list")?;
 
-    let star_msg = if config.behavior.auto_star_on_add {
-        " ★"
-    } else {
-        ""
-    };
-    println!("Added project:{} {}", star_msg, project_path.display());
+    if !quiet {
+        let star_msg = if starred_now { " ★" } else { "" };
+        println!("Added project:{} {}", star_msg, root.display());
+    }
     Ok(())
 }
 
 pub fn run_star(path: Option<PathBuf>, unstar: bool) -> Result<()> {
+    let config = pado::GlobalConfig::load().unwrap_or_default();
     let mut list = pado::load_project_list().context("failed to load project list")?;
 
     let project_path = if let Some(p) = path {
-        p
+        let key = pado::normalize_key(&p);
+        if list.projects.contains_key(&key) {
+            p
+        } else {
+            libpado::find_project_root_with_markers(&p, &config.markers.additional).unwrap_or(p)
+        }
     } else {
         let cwd = env::current_dir().context("failed to get current directory")?;
-        libpado::find_project_root(&cwd).context("no project root found")?
+        libpado::find_project_root_with_markers(&cwd, &config.markers.additional)
+            .context("no project root found")?
     };
 
     if unstar {
