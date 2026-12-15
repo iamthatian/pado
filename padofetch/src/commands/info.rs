@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::env;
 use std::io::IsTerminal;
 
-use crate::ascii::{color_palette_line, logo_for_project, render_side_by_side};
+use crate::ascii::{color_palette_line, render_side_by_side, select_logo};
 use crate::stats::{GitStats, LanguageStats, get_git_stats, get_language_stats};
 use crate::utils::{create_percentage_bar, format_time_ago};
 
@@ -105,7 +105,12 @@ pub fn run_info(opts: InfoOptions) -> Result<()> {
     let no_color_env = env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
     let use_color = !opts.no_color && !no_color_env && std::io::stdout().is_terminal();
 
-    let (logo_lines, accent) = logo_for_project(&info.project_types, opts.ascii.as_deref());
+    let langs_slice = lang_stats
+        .as_ref()
+        .map(|s| s.languages.as_slice())
+        .unwrap_or(&[]);
+    let logo = select_logo(&info.project_types, langs_slice, opts.ascii.as_deref());
+    let accent = logo.colors.first().copied().unwrap_or("\x1b[1;36m");
     let bold = if use_color { "\x1b[1m" } else { "" };
     let reset = if use_color { "\x1b[0m" } else { "" };
     let key_style = if use_color { accent } else { "" };
@@ -196,10 +201,7 @@ pub fn run_info(opts: InfoOptions) -> Result<()> {
             println!("{line}");
         }
     } else {
-        print!(
-            "{}",
-            render_side_by_side(logo_lines, &lines, accent, use_color)
-        );
+        print!("{}", render_side_by_side(logo, &lines, use_color));
     }
     println!();
 
