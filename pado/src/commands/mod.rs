@@ -16,6 +16,7 @@ pub trait Run {
 {usage-heading} {usage}
 
 {before-help}Navigation & Query:
+  query        Query tracked projects using frecency & keyword matching
   switch       Interactive project switcher (fzf)
   recent       Show recently accessed projects
 
@@ -54,6 +55,23 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
+    #[command(display_order = 1)]
+    Query {
+        keywords: Vec<String>,
+        #[arg(long, short)]
+        list: bool,
+        #[arg(long, short)]
+        score: bool,
+        #[arg(long, short)]
+        interactive: bool,
+        #[arg(long)]
+        exclude: Option<PathBuf>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+    },
+
     #[command(display_order = 2)]
     Init,
 
@@ -160,6 +178,7 @@ mod doctor;
 mod info;
 mod init;
 mod list;
+mod query;
 mod remove;
 
 impl Run for Cli {
@@ -197,6 +216,23 @@ impl Run for Cli {
 impl Run for Commands {
     fn run(self) -> Result<()> {
         match self {
+            Commands::Query {
+                keywords,
+                list,
+                score,
+                interactive,
+                exclude,
+                project_type,
+                starred,
+            } => query::run_query(query::QueryCliArgs {
+                keywords,
+                list,
+                score,
+                interactive,
+                exclude,
+                project_type,
+                starred,
+            }),
             Commands::Init => init::run_init(),
             Commands::Prompt => init::run_prompt(),
             Commands::Completions { shell } => init::run_completions(shell),
