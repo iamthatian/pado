@@ -11,19 +11,21 @@ homepage = "https://github.com/duckonomy/pado"
 repository = "https://github.com/duckonomy/pado"
 
 [workspace.dependencies]
-phf = { version = "0.13.1", features = ["macros"] }
+phf = { version = "0.14", features = ["macros"] }
 thiserror = "2.0"
-anyhow = "1.0.100"
-clap = { version = "4.5", features = ["derive"] }
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.6"
+globset = "0.4"
 ignore = "0.4"
-walkdir = "2.5"
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-toml = "0.8"
-dirs = "5.0"
+toml = "1.2"
+dirs = "7.0"
 chrono = { version = "0.4", features = ["serde"] }
-comfy-table = "7.1"
+comfy-table = "8.0"
 
-tempfile = "3.15"
-criterion = "0.5"
+tempfile = "3.27"
+criterion = "0.8"
+proptest = "1.12"

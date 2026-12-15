@@ -116,7 +116,7 @@ pub fn get_git_stats(root: &Path) -> Result<Option<GitStats>> {
                         let key = format!("{}:{}", name, email);
 
                         if last_commit_time.is_none() {
-                            last_commit_time = Some(author.time.seconds);
+                            last_commit_time = author.time().ok().map(|t| t.seconds);
                         }
 
                         contributor_map
