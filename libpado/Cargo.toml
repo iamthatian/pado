@@ -14,9 +14,13 @@ categories = ["command-line-utilities", "development-tools"]
 phf.workspace = true
 thiserror.workspace = true
 ignore.workspace = true
-walkdir.workspace = true
-globset = "0.4.17"
+globset.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "benchmarks"
+harness = false
