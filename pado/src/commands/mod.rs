@@ -44,6 +44,9 @@ Build & Execution:
 Project Insight:
   type         Detect and print project type
   files        List project files respecting .gitignore
+  find         Find project files matching a pattern
+  search       Search project contents with ripgrep
+  tree         Show project directory tree
 
 Configuration & Diagnostics:
   config       Show or edit configuration
@@ -75,6 +78,19 @@ pub enum Commands {
         #[arg(long, short)]
         pattern: Option<String>,
     },
+
+    #[command(display_order = 12)]
+    Find {
+        pattern: String,
+        #[arg(long)]
+        print: bool,
+    },
+
+    #[command(display_order = 13)]
+    Search { query: String },
+
+    #[command(display_order = 14)]
+    Tree,
 
     #[command(display_order = 20)]
     Build {
@@ -247,6 +263,9 @@ impl Run for Commands {
             Commands::Switch { recent, starred } => list::run_switch(recent, starred),
             Commands::Type => info::run_type(),
             Commands::Files { pattern } => files::run_files(pattern),
+            Commands::Find { pattern, print } => files::run_find(pattern, print),
+            Commands::Search { query } => files::run_search(query),
+            Commands::Tree => files::run_tree(),
             Commands::Build { args } => build_cmd::run_build(args),
             Commands::Test { args } => build_cmd::run_test(args),
             Commands::Run { args } => build_cmd::run_run(args),
