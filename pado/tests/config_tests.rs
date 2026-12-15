@@ -4,7 +4,7 @@ use tempfile::TempDir;
 #[test]
 fn test_global_config_load_default() {
     let config = GlobalConfig::default();
-    assert_eq!(config.defaults.sort_order, "time");
+    assert_eq!(config.defaults.sort_order, "frecency");
     assert_eq!(config.defaults.recent_limit, 10);
 }
 
