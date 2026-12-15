@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GlobalConfig {
     #[serde(default)]
     pub markers: MarkersConfig,
@@ -120,18 +120,6 @@ impl Default for BehaviorConfig {
             auto_star_on_add: false,
             auto_add_on_cd: default_auto_add(),
             require_confirmation_on_clear: default_require_confirmation(),
-        }
-    }
-}
-
-impl Default for GlobalConfig {
-    fn default() -> Self {
-        Self {
-            markers: MarkersConfig::default(),
-            defaults: DefaultsConfig::default(),
-            indexing: IndexingConfig::default(),
-            prompt: PromptConfig::default(),
-            behavior: BehaviorConfig::default(),
         }
     }
 }
