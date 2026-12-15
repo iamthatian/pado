@@ -3,6 +3,7 @@ use libpado::PadoError;
 use libpado::detect_project_type;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -141,10 +142,16 @@ impl ProjectList {
 }
 
 pub fn get_project_list_path() -> Result<PathBuf, PadoError> {
-    let data_dir = dirs::data_dir()
-        .ok_or_else(|| PadoError::InvalidPath("could not determine data directory".to_string()))?;
+    let pado_dir =
+        if let Some(override_dir) = env::var_os("PADO_DATA_DIR").filter(|s| !s.is_empty()) {
+            PathBuf::from(override_dir)
+        } else {
+            let data_dir = dirs::data_dir().ok_or_else(|| {
+                PadoError::InvalidPath("could not determine data directory".to_string())
+            })?;
+            data_dir.join("pado")
+        };
 
-    let pado_dir = data_dir.join("pado");
     fs::create_dir_all(&pado_dir)?;
 
     Ok(pado_dir.join("projects.json"))
@@ -163,10 +170,17 @@ pub fn load_project_list() -> Result<ProjectList, PadoError> {
 }
 
 pub fn save_project_list(list: &ProjectList) -> Result<(), PadoError> {
+    use std::io::Write;
     let path = get_project_list_path()?;
+    let parent = path.parent().ok_or_else(|| {
+        PadoError::InvalidPath("project list path has no parent directory".to_string())
+    })?;
     let contents = serde_json::to_string_pretty(list)
         .map_err(|e| PadoError::SerializationError(format!("projects.json: {}", e)))?;
 
-    fs::write(&path, contents)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(contents.as_bytes())?;
+    tmp.flush()?;
+    tmp.persist(&path).map_err(|e| PadoError::Io(e.error))?;
     Ok(())
 }
