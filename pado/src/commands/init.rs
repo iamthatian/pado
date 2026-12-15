@@ -1,5 +1,9 @@
 use anyhow::{Context, Result};
+use clap::CommandFactory;
 use std::env;
+use std::io;
+
+use super::Cli;
 
 pub fn run_init() -> Result<()> {
     let shell_path = env::var("SHELL").context("$SHELL environment variable not set")?;
@@ -20,26 +24,11 @@ pub fn run_init() -> Result<()> {
     Ok(())
 }
 
-// FIXME: just running pd should add it to the tracked list
-// pub fn run_cd() -> Result<()> {
-//     let cwd = env::current_dir().context("failed to get current directory")?;
-//
-//     let root = libpado::find_project_root(&cwd).context("no project root found")?;
-//
-//     let mut list = pado::load_project_list().unwrap_or_else(|_| pado::ProjectList::new());
-//     let _ = list.add_project(root.clone());
-//     list.update_access_time(&root);
-//     let _ = pado::save_project_list(&list);
-//
-//     println!("cd \"{}\"", root.display());
-//     Ok(())
-// }
-
 pub fn run_prompt() -> Result<()> {
     let config = pado::GlobalConfig::load().unwrap_or_default();
     let cwd = env::current_dir().context("failed to get current directory")?;
 
-    if let Ok(root) = libpado::find_project_root(&cwd) {
+    if let Ok(root) = libpado::find_project_root_with_markers(&cwd, &config.markers.additional) {
         let name = root
             .file_name()
             .and_then(|n| n.to_str())
@@ -54,5 +43,11 @@ pub fn run_prompt() -> Result<()> {
         let output = config.format_prompt(name, project_type.as_str(), &path);
         print!("{}", output);
     }
+    Ok(())
+}
+
+pub fn run_completions(shell: clap_complete::Shell) -> Result<()> {
+    let mut cmd = Cli::command();
+    clap_complete::generate(shell, &mut cmd, "pd", &mut io::stdout());
     Ok(())
 }
