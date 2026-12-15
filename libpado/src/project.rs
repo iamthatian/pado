@@ -3,7 +3,6 @@ use globset::{Glob, GlobSetBuilder};
 use ignore::WalkBuilder;
 use phf::{Set, phf_set};
 use std::{
-    collections::HashSet,
     io,
     path::{Path, PathBuf},
 };
@@ -90,8 +89,6 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     "build.sbt",
     "build.sc",
     "build.mill",
-    "project/build.properties",
-    ".bloop/bloop.settings.json",
 
     // C,C++,Build systems
     "CMakeLists.txt",
@@ -118,13 +115,13 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // Kubernetes,Helm
     "Chart.yaml",
     "kustomization.yaml",
-    ".helm/",
+    ".helm",
 
     // CI/CD
     "ansible.cfg",
     "playbook.yml",
-    ".circleci/",
-    ".github/",
+    ".circleci",
+    ".github",
     ".gitlab-ci.yml",
     ".travis.yml",
     ".jenkinsfile",
@@ -169,26 +166,17 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // .NET,C#
     "global.json",
     "nuget.config",
-    "*.csproj",
-    "*.sln",
-    "*.fsproj",
-    "*.vbproj",
 
     // Haskell
     "stack.yaml",
     "stack.yaml.lock",
-    "*.cabal",
     "cabal.project",
 
     // Terraform
     "main.tf",
-    "*.tf",
     ".terragrunt.hcl",
     "terraform.tfstate",
-    ".terraform/",
-
-    // Lua
-    "*.rockspec",
+    ".terraform",
 
     // Nix
     "flake.lock",
@@ -229,21 +217,34 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     // Rails,Grails
     "application.yml",
 
-    // Debian packaging
-    "debian/control",
-
     // Bazel
     "WORKSPACE",
 
     // Miscellaneous,Editors,Environments
-    ".venv/",
-    "env/",
-    ".vscode/",
-    ".idea/",
+    ".venv",
+    "env",
+    ".vscode",
+    ".idea",
     ".editorconfig",
     ".code-workspace",
     ".projectile",
 };
+
+pub static PROJECT_EXTENSIONS: &[&str] = &[
+    ".csproj",
+    ".sln",
+    ".fsproj",
+    ".vbproj",
+    ".cabal",
+    ".tf",
+    ".rockspec",
+];
+
+pub static PROJECT_SUBPATHS: &[&str] = &[
+    "project/build.properties",
+    ".bloop/bloop.settings.json",
+    "debian/control",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectType {
@@ -335,25 +336,75 @@ pub struct ProjectInfo {
     pub subprojects: Vec<PathBuf>,
 }
 
-fn dir_filenames(dir: &Path) -> io::Result<HashSet<String>> {
-    let mut names = HashSet::new();
-    for entry in dir.read_dir()? {
-        let entry = entry?;
-        if let Some(name) = entry.file_name().to_str() {
-            names.insert(name.to_string());
-        }
-    }
-    Ok(names)
+pub fn contains_project_file(dir: &Path) -> io::Result<bool> {
+    contains_project_file_with_markers(dir, &[])
 }
 
-pub fn contains_project_file(dir: &Path) -> io::Result<bool> {
-    let names = dir_filenames(dir)?;
-    Ok(names.iter().any(|n| PROJECT_FILES.contains(n.as_str())))
+/// Checks whether `dir` contains any built-in or user-configured project marker without heap allocations.
+pub fn contains_project_file_with_markers(
+    dir: &Path,
+    additional_markers: &[String],
+) -> io::Result<bool> {
+    let mut has_subpath_custom = false;
+
+    for entry in dir.read_dir()? {
+        let entry = entry?;
+        let fname = entry.file_name();
+        let Some(name) = fname.to_str() else {
+            continue;
+        };
+
+        if PROJECT_FILES.contains(name) || PROJECT_EXTENSIONS.iter().any(|ext| name.ends_with(ext))
+        {
+            return Ok(true);
+        }
+
+        for marker in additional_markers {
+            let trimmed = marker.trim_end_matches('/');
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.contains('/') {
+                has_subpath_custom = true;
+            } else if let Some(ext) = trimmed.strip_prefix('*') {
+                if name.ends_with(ext) {
+                    return Ok(true);
+                }
+            } else if name == trimmed {
+                return Ok(true);
+            }
+        }
+    }
+
+    if PROJECT_SUBPATHS.iter().any(|sub| dir.join(sub).exists()) {
+        return Ok(true);
+    }
+
+    if has_subpath_custom {
+        for marker in additional_markers {
+            let trimmed = marker.trim_end_matches('/');
+            if trimmed.contains('/') && dir.join(trimmed).exists() {
+                return Ok(true);
+            }
+        }
+    }
+
+    Ok(false)
 }
 
 pub fn find_project_root(start: &Path) -> Result<PathBuf, PadoError> {
+    find_project_root_with_markers(start, &[])
+}
+
+/// Walks ancestors of `start` to find the nearest project root, including custom markers.
+pub fn find_project_root_with_markers(
+    start: &Path,
+    additional_markers: &[String],
+) -> Result<PathBuf, PadoError> {
     for ancestor in start.ancestors() {
-        if contains_project_file(ancestor).map_err(PadoError::Io)? {
+        if contains_project_file_with_markers(ancestor, additional_markers)
+            .map_err(PadoError::Io)?
+        {
             return Ok(ancestor.to_path_buf());
         }
     }
@@ -362,6 +413,11 @@ pub fn find_project_root(start: &Path) -> Result<PathBuf, PadoError> {
 
 pub fn is_project_root(path: &Path) -> bool {
     contains_project_file(path).unwrap_or(false)
+}
+
+/// Checks whether `path` is a project root, including custom markers.
+pub fn is_project_root_with_markers(path: &Path, additional_markers: &[String]) -> bool {
+    contains_project_file_with_markers(path, additional_markers).unwrap_or(false)
 }
 
 fn has(root: &Path, file: &str) -> bool {
@@ -796,7 +852,18 @@ pub fn discover_subprojects(root: &Path, max_depth: usize) -> Vec<PathBuf> {
 }
 
 pub fn discover_projects(search_path: &Path, max_depth: usize) -> Result<Vec<PathBuf>, PadoError> {
-    scan_projects(search_path, max_depth, is_project_root)
+    discover_projects_with_markers(search_path, max_depth, &[])
+}
+
+/// Discovers project roots under `search_path` up to `max_depth`, including custom markers.
+pub fn discover_projects_with_markers(
+    search_path: &Path,
+    max_depth: usize,
+    additional_markers: &[String],
+) -> Result<Vec<PathBuf>, PadoError> {
+    scan_projects(search_path, max_depth, |p| {
+        is_project_root_with_markers(p, additional_markers)
+    })
 }
 
 fn scan_projects<F>(
