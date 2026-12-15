@@ -171,3 +171,125 @@ fn test_project_list_sort_by_access_frequency() {
     assert!(sorted[1].name.contains("project1"));
     assert!(sorted[2].name.contains("project3"));
 }
+
+#[test]
+fn test_frecency_decay_buckets_and_star_bonus() {
+    use chrono::{Duration, Utc};
+    let now = Utc::now();
+    let base = TrackedProject {
+        path: "/tmp/demo".into(),
+        name: "demo".to_string(),
+        project_type: "rust".to_string(),
+        last_accessed: now - Duration::minutes(10),
+        access_count: 2,
+        starred: false,
+        rank: 2.0,
+        tags: Vec::new(),
+    };
+    assert!((base.frecency_score(now) - 8.0).abs() < 1e-6);
+
+    let day_old = TrackedProject {
+        last_accessed: now - Duration::hours(5),
+        ..base.clone()
+    };
+    assert!((day_old.frecency_score(now) - 4.0).abs() < 1e-6);
+
+    let week_old = TrackedProject {
+        last_accessed: now - Duration::days(3),
+        ..base.clone()
+    };
+    assert!((week_old.frecency_score(now) - 1.0).abs() < 1e-6);
+
+    let older = TrackedProject {
+        last_accessed: now - Duration::days(30),
+        ..base.clone()
+    };
+    assert!((older.frecency_score(now) - 0.5).abs() < 1e-6);
+
+    let starred = TrackedProject {
+        starred: true,
+        ..base
+    };
+    assert!((starred.frecency_score(now) - 12.0).abs() < 1e-6);
+}
+
+#[test]
+fn test_legacy_json_deserializes_with_defaults() {
+    let legacy_json = r#"{
+        "projects": {
+            "/tmp/old": {
+                "path": "/tmp/old",
+                "name": "old",
+                "type": "rust",
+                "last_accessed": "2025-01-01T00:00:00Z",
+                "access_count": 4,
+                "starred": false
+            }
+        }
+    }"#;
+    let list: ProjectList = serde_json::from_str(legacy_json).unwrap();
+    let proj = list.projects.get("/tmp/old").unwrap();
+    assert_eq!(proj.rank, 0.0);
+    assert_eq!(proj.effective_rank(), 4.0);
+    assert!(proj.tags.is_empty());
+}
+
+#[test]
+fn test_add_or_bump_aging_prunes_unstarred_keeps_starred() {
+    let temp_dir = TempDir::new().unwrap();
+    let p_high = temp_dir.path().join("high");
+    let p_low = temp_dir.path().join("low");
+    let p_star = temp_dir.path().join("star");
+
+    for p in [&p_high, &p_low, &p_star] {
+        fs::create_dir(p).unwrap();
+        fs::write(p.join("Cargo.toml"), "").unwrap();
+    }
+
+    let mut list = ProjectList::new();
+    list.add_or_bump(p_high.clone(), 80.0, 1000.0).unwrap();
+    list.add_or_bump(p_low.clone(), 1.0, 1000.0).unwrap();
+    list.add_or_bump(p_star.clone(), 1.0, 1000.0).unwrap();
+    assert!(list.set_star(&p_star, true));
+
+    // Trigger aging with max_age = 20.0 (total ~ 82 > 20 => factor = 18/82 ~= 0.2195)
+    // p_low rank becomes ~0.22 < 1.0 (dropped); p_star rank ~0.22 but starred (kept); p_high kept
+    list.age(20.0);
+
+    assert!(!list.projects.contains_key(&normalize_key(&p_low)));
+    assert!(list.projects.contains_key(&normalize_key(&p_star)));
+    assert!(list.projects.contains_key(&normalize_key(&p_high)));
+}
+
+#[test]
+fn test_atomic_save_and_load_with_pado_data_dir() {
+    let temp_dir = TempDir::new().unwrap();
+    let data_dir = temp_dir.path().join("data");
+    let proj_dir = temp_dir.path().join("myproj");
+    fs::create_dir(&proj_dir).unwrap();
+    fs::write(proj_dir.join("Cargo.toml"), "").unwrap();
+
+    unsafe {
+        std::env::set_var("PADO_DATA_DIR", &data_dir);
+    }
+
+    let mut list = ProjectList::new();
+    list.add_or_bump(proj_dir.clone(), 3.0, 10000.0).unwrap();
+    save_project_list(&list).unwrap();
+
+    let loaded = load_project_list().unwrap();
+    let key = normalize_key(&proj_dir);
+    assert_eq!(loaded.projects.get(&key).unwrap().rank, 3.0);
+
+    // Ensure no temp files remain
+    let entries: Vec<_> = fs::read_dir(&data_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].file_name(), "projects.json");
+
+    unsafe {
+        std::env::remove_var("PADO_DATA_DIR");
+    }
+}
