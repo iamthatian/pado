@@ -432,3 +432,41 @@ fn test_cli_init_all_shells_and_syntax() {
         }
     }
 }
+
+#[test]
+fn test_cli_workspace_root_flag() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let cfg = tmp.path().join("cfg");
+
+    let mono = tmp.path().join("mono");
+    let alpha = mono.join("crates").join("alpha");
+    let src = alpha.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(
+        mono.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/*\"]\n",
+    )
+    .unwrap();
+    fs::write(alpha.join("Cargo.toml"), "[package]\nname = \"alpha\"\n").unwrap();
+
+    let pkg_out = pd_cmd(&data, &cfg).current_dir(&src).output().unwrap();
+    assert!(pkg_out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&pkg_out.stdout).trim(),
+        alpha.canonicalize().unwrap().to_string_lossy()
+    );
+
+    for flag in ["-w", "--workspace"] {
+        let ws_out = pd_cmd(&data, &cfg)
+            .current_dir(&src)
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(ws_out.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&ws_out.stdout).trim(),
+            mono.canonicalize().unwrap().to_string_lossy()
+        );
+    }
+}
