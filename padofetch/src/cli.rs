@@ -22,6 +22,14 @@ pub struct Cli {
     #[arg(long, global = true, help = "Output structured JSON")]
     pub json: bool,
 
+    #[arg(
+        long,
+        short = 'w',
+        global = true,
+        help = "Inspect enclosing workspace/monorepo root"
+    )]
+    pub workspace: bool,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }

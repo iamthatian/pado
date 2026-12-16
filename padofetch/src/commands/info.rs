@@ -1,10 +1,12 @@
 use anyhow::{Context, Result};
 use libpado::BuildSystem;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::env;
+use std::fs;
 use std::io::IsTerminal;
+use std::path::Path;
 
-use crate::ascii::{color_palette_line, render_side_by_side, select_logo};
+use crate::ascii::{color_palette_line, is_non_code_format, render_side_by_side, select_logo};
 use crate::stats::{GitStats, LanguageStats, get_git_stats, get_language_stats};
 use crate::utils::{create_percentage_bar, format_time_ago};
 
@@ -13,6 +15,23 @@ pub struct InfoOptions {
     pub no_ascii: bool,
     pub ascii: Option<String>,
     pub json: bool,
+    pub workspace: bool,
+}
+
+#[derive(Deserialize, Default)]
+struct PadoProjectOverride {
+    #[serde(default)]
+    language: Option<String>,
+    #[serde(default)]
+    workspace: Option<bool>,
+}
+
+fn load_project_override(root: &Path) -> PadoProjectOverride {
+    let path = root.join(".pado.toml");
+    let Ok(contents) = fs::read_to_string(path) else {
+        return PadoProjectOverride::default();
+    };
+    toml::from_str(&contents).unwrap_or_default()
 }
 
 #[derive(Serialize)]
@@ -22,6 +41,8 @@ struct InfoJson {
     types: Vec<&'static str>,
     build_system: String,
     monorepo: bool,
+    workspace_kind: Option<&'static str>,
+    polyglot: Vec<String>,
     subprojects: Vec<String>,
     file_count: usize,
     total_lines: usize,
@@ -62,9 +83,44 @@ fn build_system_label(bs: &BuildSystem) -> &'static str {
     }
 }
 
+fn compute_polyglot(languages: &[LanguageStats]) -> Vec<String> {
+    let prog_langs: Vec<&LanguageStats> = languages
+        .iter()
+        .filter(|l| !is_non_code_format(&l.name) && l.lines > 0)
+        .collect();
+    let total_prog_lines: usize = prog_langs.iter().map(|l| l.lines).sum();
+    if total_prog_lines == 0 {
+        return Vec::new();
+    }
+
+    let significant: Vec<String> = prog_langs
+        .into_iter()
+        .filter_map(|l| {
+            let pct = (l.lines as f64 / total_prog_lines as f64) * 100.0;
+            if pct >= 15.0 {
+                Some(format!("{} ({:.0}%)", l.name, pct))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    if significant.len() >= 2 {
+        significant
+    } else {
+        Vec::new()
+    }
+}
+
 pub fn run_info(opts: InfoOptions) -> Result<()> {
     let cwd = env::current_dir().context("failed to get current directory")?;
-    let info = libpado::get_project_info(&cwd).context("no project root found")?;
+    let start_dir = if opts.workspace {
+        libpado::find_workspace_root(&cwd).context("no project or workspace root found")?
+    } else {
+        cwd
+    };
+    let info = libpado::get_project_info(&start_dir).context("no project root found")?;
+    let override_cfg = load_project_override(&info.root);
 
     let project_name = info
         .root
@@ -77,6 +133,12 @@ pub fn run_info(opts: InfoOptions) -> Result<()> {
     let build_label = build_system_label(&build_sys);
     let lang_stats = get_language_stats(&info.root).ok();
     let git_stats = get_git_stats(&info.root).ok().flatten();
+    let langs_slice = lang_stats
+        .as_ref()
+        .map(|s| s.languages.as_slice())
+        .unwrap_or(&[]);
+    let polyglot = compute_polyglot(langs_slice);
+    let workspace_kind_str = info.workspace_kind.as_ref().map(|k| k.as_str());
 
     if opts.json {
         let payload = InfoJson {
@@ -84,7 +146,9 @@ pub fn run_info(opts: InfoOptions) -> Result<()> {
             root: info.root.display().to_string(),
             types: info.project_types.iter().map(|t| t.as_str()).collect(),
             build_system: build_label.to_string(),
-            monorepo: info.monorepo,
+            monorepo: info.monorepo || override_cfg.workspace == Some(true),
+            workspace_kind: workspace_kind_str,
+            polyglot,
             subprojects: info
                 .subprojects
                 .iter()
@@ -105,11 +169,8 @@ pub fn run_info(opts: InfoOptions) -> Result<()> {
     let no_color_env = env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
     let use_color = !opts.no_color && !no_color_env && std::io::stdout().is_terminal();
 
-    let langs_slice = lang_stats
-        .as_ref()
-        .map(|s| s.languages.as_slice())
-        .unwrap_or(&[]);
-    let logo = select_logo(&info.project_types, langs_slice, opts.ascii.as_deref());
+    let lang_override = opts.ascii.as_deref().or(override_cfg.language.as_deref());
+    let logo = select_logo(&info.project_types, langs_slice, lang_override);
     let accent = logo.colors.first().copied().unwrap_or("\x1b[1;36m");
     let bold = if use_color { "\x1b[1m" } else { "" };
     let reset = if use_color { "\x1b[0m" } else { "" };
@@ -135,10 +196,46 @@ pub fn run_info(opts: InfoOptions) -> Result<()> {
         lines.push(format!("{key_style}Build:{reset} {build_label}"));
     }
 
-    if info.monorepo {
+    if let Some(ref kind) = info.workspace_kind {
+        let mut names: Vec<String> = info
+            .subprojects
+            .iter()
+            .take(5)
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+            .collect();
+        if info.subprojects.len() > 5 {
+            names.push(format!("+{} more", info.subprojects.len() - 5));
+        }
+        if names.is_empty() {
+            lines.push(format!("{key_style}Workspace:{reset} {}", kind.as_str()));
+        } else {
+            lines.push(format!(
+                "{key_style}Workspace:{reset} {} ({} subprojects: {})",
+                kind.as_str(),
+                info.subprojects.len(),
+                names.join(", ")
+            ));
+        }
+    } else if let Ok(ws_root) = libpado::find_workspace_root(&info.root)
+        && ws_root != info.root
+        && let Some(ws_kind) = libpado::detect_workspace_kind(&ws_root)
+    {
+        let ws_name = ws_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("workspace");
         lines.push(format!(
-            "{key_style}Monorepo:{reset} Yes ({} subprojects)",
-            info.subprojects.len()
+            "{key_style}Workspace:{reset} member of {ws_name} ({})",
+            ws_kind.as_str()
+        ));
+    } else if override_cfg.workspace == Some(true) {
+        lines.push(format!("{key_style}Workspace:{reset} custom"));
+    }
+
+    if !polyglot.is_empty() {
+        lines.push(format!(
+            "{key_style}Polyglot:{reset} {}",
+            polyglot.join(" · ")
         ));
     }
 

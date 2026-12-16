@@ -19,6 +19,7 @@ fn main() -> Result<()> {
         no_ascii: cli.no_ascii,
         ascii: cli.ascii,
         json: cli.json,
+        workspace: cli.workspace,
     };
 
     let command = cli.command.unwrap_or(Commands::Info);
