@@ -57,6 +57,10 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
     "pnpm-lock.yaml",
     "yarn.lock",
     "bun.lockb",
+    "lerna.json",
+    "turbo.json",
+    "nx.json",
+    "rush.json",
     "tsconfig.json",
     "jsconfig.json",
     "webpack.config.js",
@@ -219,6 +223,7 @@ pub static PROJECT_FILES: Set<&'static str> = phf_set! {
 
     // Bazel
     "WORKSPACE",
+    "MODULE.bazel",
 
     // Miscellaneous,Editors,Environments
     ".venv",
@@ -327,12 +332,48 @@ impl ProjectType {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceKind {
+    Cargo,
+    Pnpm,
+    NpmYarn,
+    Turbo,
+    Nx,
+    Lerna,
+    Rush,
+    Go,
+    Uv,
+    Bazel,
+    Gradle,
+    GitMonorepo,
+}
+
+impl WorkspaceKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WorkspaceKind::Cargo => "cargo",
+            WorkspaceKind::Pnpm => "pnpm",
+            WorkspaceKind::NpmYarn => "npm/yarn",
+            WorkspaceKind::Turbo => "turborepo",
+            WorkspaceKind::Nx => "nx",
+            WorkspaceKind::Lerna => "lerna",
+            WorkspaceKind::Rush => "rush",
+            WorkspaceKind::Go => "go",
+            WorkspaceKind::Uv => "uv",
+            WorkspaceKind::Bazel => "bazel",
+            WorkspaceKind::Gradle => "gradle",
+            WorkspaceKind::GitMonorepo => "git-monorepo",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ProjectInfo {
     pub root: PathBuf,
     pub project_types: Vec<ProjectType>,
     pub file_count: usize,
     pub monorepo: bool,
+    pub workspace_kind: Option<WorkspaceKind>,
     pub subprojects: Vec<PathBuf>,
 }
 
@@ -411,6 +452,34 @@ pub fn find_project_root_with_markers(
     Err(PadoError::NoProjectRoot(start.to_path_buf()))
 }
 
+/// Walks ancestors of `start` to find the enclosing workspace/monorepo root, falling back to project root.
+pub fn find_workspace_root(start: &Path) -> Result<PathBuf, PadoError> {
+    find_workspace_root_with_markers(start, &[])
+}
+
+/// Walks ancestors of `start` to find the enclosing workspace/monorepo root, including custom markers.
+pub fn find_workspace_root_with_markers(
+    start: &Path,
+    additional_markers: &[String],
+) -> Result<PathBuf, PadoError> {
+    let mut workspace_root: Option<PathBuf> = None;
+
+    for ancestor in start.ancestors() {
+        if detect_workspace_kind(ancestor).is_some() {
+            workspace_root = Some(ancestor.to_path_buf());
+        }
+        if ancestor.join(".git").exists() {
+            break;
+        }
+    }
+
+    if let Some(ws) = workspace_root {
+        return Ok(ws);
+    }
+
+    find_project_root_with_markers(start, additional_markers)
+}
+
 pub fn is_project_root(path: &Path) -> bool {
     contains_project_file(path).unwrap_or(false)
 }
@@ -418,14 +487,6 @@ pub fn is_project_root(path: &Path) -> bool {
 /// Checks whether `path` is a project root, including custom markers.
 pub fn is_project_root_with_markers(path: &Path, additional_markers: &[String]) -> bool {
     contains_project_file_with_markers(path, additional_markers).unwrap_or(false)
-}
-
-fn has_any(root: &Path, files: &[&str]) -> bool {
-    files.iter().any(|f| root.join(f).exists())
-}
-
-fn has_any_dir(root: &Path, dirs: &[&str]) -> bool {
-    dirs.iter().any(|d| root.join(d).is_dir())
 }
 
 #[allow(clippy::cognitive_complexity)]
@@ -633,20 +694,82 @@ pub fn detect_project_types(root: &Path) -> Vec<ProjectType> {
     types
 }
 
+/// Detects whether `root` is a workspace or monorepo and identifies its kind from manifests.
+pub fn detect_workspace_kind(root: &Path) -> Option<WorkspaceKind> {
+    if root.join("pnpm-workspace.yaml").is_file() {
+        return Some(WorkspaceKind::Pnpm);
+    }
+    if root.join("turbo.json").is_file() {
+        return Some(WorkspaceKind::Turbo);
+    }
+    if root.join("nx.json").is_file() {
+        return Some(WorkspaceKind::Nx);
+    }
+    if root.join("lerna.json").is_file() {
+        return Some(WorkspaceKind::Lerna);
+    }
+    if root.join("rush.json").is_file() {
+        return Some(WorkspaceKind::Rush);
+    }
+    if root.join("go.work").is_file() {
+        return Some(WorkspaceKind::Go);
+    }
+    if root.join("MODULE.bazel").is_file() || root.join("WORKSPACE").is_file() {
+        return Some(WorkspaceKind::Bazel);
+    }
+
+    let cargo_toml = root.join("Cargo.toml");
+    if cargo_toml.is_file()
+        && let Ok(contents) = std::fs::read_to_string(cargo_toml)
+        && contents.lines().any(|line| {
+            let t = line.trim_start();
+            t.starts_with("[workspace]") || t.starts_with("[workspace.")
+        })
+    {
+        return Some(WorkspaceKind::Cargo);
+    }
+
+    let package_json = root.join("package.json");
+    if package_json.is_file()
+        && let Ok(contents) = std::fs::read_to_string(package_json)
+        && contents.contains("\"workspaces\"")
+    {
+        return Some(WorkspaceKind::NpmYarn);
+    }
+
+    let pyproject = root.join("pyproject.toml");
+    if pyproject.is_file()
+        && let Ok(contents) = std::fs::read_to_string(pyproject)
+        && (contents.contains("[tool.uv.workspace]") || contents.contains("[tool.pdm.workspace]"))
+    {
+        return Some(WorkspaceKind::Uv);
+    }
+
+    for gradle_file in ["settings.gradle", "settings.gradle.kts"] {
+        let p = root.join(gradle_file);
+        if p.is_file()
+            && let Ok(contents) = std::fs::read_to_string(p)
+        {
+            let include_lines: Vec<&str> = contents
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.starts_with("//") && l.contains("include"))
+                .collect();
+            if include_lines.len() >= 2 || include_lines.iter().any(|l| l.contains(',')) {
+                return Some(WorkspaceKind::Gradle);
+            }
+        }
+    }
+
+    if root.join(".git").exists() && discover_subprojects(root, 2).len() >= 2 {
+        return Some(WorkspaceKind::GitMonorepo);
+    }
+
+    None
+}
+
 pub fn detect_monorepo(root: &Path) -> bool {
-    has_any(
-        root,
-        &[
-            "pnpm-workspace.yaml",
-            "lerna.json",
-            "turbo.json",
-            "nx.json",
-            "Cargo.toml",
-            "WORKSPACE",
-            "go.work",
-            "flake.nix",
-        ],
-    ) && has_any_dir(root, &["packages", "apps", "crates", "modules"])
+    detect_workspace_kind(root).is_some()
 }
 
 pub fn detect_project_type(root: &Path) -> ProjectType {
@@ -696,7 +819,8 @@ pub fn list_project_files(root: &Path, pattern: Option<&str>) -> Result<Vec<Path
 pub fn get_project_info(start: &Path) -> Result<ProjectInfo, PadoError> {
     let root = find_project_root(start)?;
     let project_types = detect_project_types(&root);
-    let monorepo = detect_monorepo(&root);
+    let workspace_kind = detect_workspace_kind(&root);
+    let monorepo = workspace_kind.is_some();
     let subprojects = if monorepo {
         discover_subprojects(&root, 3)
     } else {
@@ -711,6 +835,7 @@ pub fn get_project_info(start: &Path) -> Result<ProjectInfo, PadoError> {
         project_types,
         file_count,
         monorepo,
+        workspace_kind,
         subprojects,
     })
 }
@@ -755,6 +880,23 @@ where
         .ignore(true)
         .git_ignore(true)
         .max_depth(Some(max_depth))
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !matches!(
+                    entry.file_name().to_str(),
+                    Some(
+                        "target"
+                            | "node_modules"
+                            | "vendor"
+                            | "third_party"
+                            | "dist"
+                            | "build"
+                            | ".venv"
+                            | "venv"
+                            | "__pycache__"
+                    )
+                )
+        })
         .build();
 
     for result in walker {
