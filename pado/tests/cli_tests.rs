@@ -1029,7 +1029,15 @@ printf '%s\n' "${{COMPREPLY[@]}}"
         String::from_utf8_lossy(&bash_out.stdout)
     );
 
-    // Live Zsh integration: syntax check, compinit, source registration script, verify compdef
+    // Zsh registration script contract (and live execution if zsh is installed)
+    let zsh_reg = pado_cmd(&data, &cfg)
+        .env("COMPLETE", "zsh")
+        .output()
+        .unwrap();
+    assert!(zsh_reg.status.success());
+    let zsh_reg_str = String::from_utf8_lossy(&zsh_reg.stdout);
+    assert!(zsh_reg_str.contains("_clap_dynamic_completer_pado"));
+
     let zsh_script = format!(
         r#"
 set -e
@@ -1041,42 +1049,42 @@ eval "$(COMPLETE=zsh "{bin}")"
         tmp = tmp.path().display(),
         bin = bin
     );
-    let zsh_out = Command::new("zsh")
+    match Command::new("zsh")
         .env("PADO_DATA_DIR", &data)
         .env("PADO_CONFIG_DIR", &cfg)
         .args(["-c", &zsh_script])
         .output()
-        .unwrap();
-    assert!(
-        zsh_out.status.success(),
-        "live zsh integration failed: {}",
-        String::from_utf8_lossy(&zsh_out.stderr)
-    );
+    {
+        Ok(zsh_out) => {
+            assert!(
+                zsh_out.status.success(),
+                "live zsh integration failed: {}",
+                String::from_utf8_lossy(&zsh_out.stderr)
+            );
 
-    let zsh_reg = pado_cmd(&data, &cfg)
-        .env("COMPLETE", "zsh")
-        .output()
-        .unwrap();
-    assert!(zsh_reg.status.success());
-    let mut zsh_check = Command::new("zsh")
-        .arg("-n")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    zsh_check
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(&zsh_reg.stdout)
-        .unwrap();
-    let zsh_check_out = zsh_check.wait_with_output().unwrap();
-    assert!(
-        zsh_check_out.status.success(),
-        "zsh -n failed on COMPLETE=zsh script: {}",
-        String::from_utf8_lossy(&zsh_check_out.stderr)
-    );
+            let mut zsh_check = Command::new("zsh")
+                .arg("-n")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            zsh_check
+                .stdin
+                .as_mut()
+                .unwrap()
+                .write_all(&zsh_reg.stdout)
+                .unwrap();
+            let zsh_check_out = zsh_check.wait_with_output().unwrap();
+            assert!(
+                zsh_check_out.status.success(),
+                "zsh -n failed on COMPLETE=zsh script: {}",
+                String::from_utf8_lossy(&zsh_check_out.stderr)
+            );
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => panic!("failed to execute zsh: {err}"),
+    }
 
     // Fish registration script contract (and live execution if fish is installed)
     let fish_reg = pado_cmd(&data, &cfg)
