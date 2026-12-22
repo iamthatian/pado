@@ -39,6 +39,10 @@ pub struct ListCliArgs {
     pub sort_by: Option<String>,
     pub starred: bool,
     pub project_type: Option<String>,
+    pub ecosystem: Option<String>,
+    pub build_system: Option<String>,
+    pub workspace_filter: Option<String>,
+    pub infrastructure: Option<String>,
     pub tags: Vec<String>,
     pub checkouts: bool,
 }
@@ -66,13 +70,62 @@ pub fn run_list(args: ListCliArgs) -> Result<()> {
         starred_only: args.starred,
     };
 
-    let logical_views = if args.checkouts {
+    let has_dim_filter = args.ecosystem.is_some()
+        || args.build_system.is_some()
+        || args.workspace_filter.is_some()
+        || args.infrastructure.is_some();
+    let detector_reg = has_dim_filter.then(|| config.detector_registry());
+
+    let matches_dimensions = |path: &std::path::Path| -> bool {
+        let Some(ref reg) = detector_reg else {
+            return true;
+        };
+        let Ok(det) = reg.detect(path) else {
+            return false;
+        };
+        if let Some(ref eco) = args.ecosystem
+            && !det.has_ecosystem(eco)
+        {
+            return false;
+        }
+        if let Some(ref bs) = args.build_system
+            && !det.has_build_system(bs)
+        {
+            return false;
+        }
+        if let Some(ref ws) = args.workspace_filter {
+            let ws_match = det.has_workspace(ws)
+                || det.has_workspace(&format!("{ws}-workspace"))
+                || libpado::detect_workspace_kind(path)
+                    .map(|k| k.as_str().eq_ignore_ascii_case(ws))
+                    .unwrap_or(false);
+            if !ws_match {
+                return false;
+            }
+        }
+        if let Some(ref infra) = args.infrastructure
+            && !det.has_infrastructure(infra)
+        {
+            return false;
+        }
+        true
+    };
+
+    let logical_views: Vec<libpado::LogicalProjectView<'_>> = if args.checkouts {
         Vec::new()
     } else {
-        registry.logical_projects(&filter, order, now)
+        registry
+            .logical_projects(&filter, order, now)
+            .into_iter()
+            .filter(|v| matches_dimensions(&v.preferred.path))
+            .collect()
     };
     let projects: Vec<&libpado::TrackedProject> = if args.checkouts {
-        registry.filter(&filter, order, now)
+        registry
+            .filter(&filter, order, now)
+            .into_iter()
+            .filter(|p| matches_dimensions(&p.path))
+            .collect()
     } else {
         logical_views.iter().map(|v| v.preferred).collect()
     };

@@ -1,4 +1,7 @@
-use libpado::{CustomProjectTypeRule, PadoError, default_project_markers};
+use libpado::{
+    CustomProjectTypeRule, DetectorDefinition, DetectorRegistry, PadoError,
+    default_project_markers,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env;
@@ -23,6 +26,9 @@ pub struct GlobalConfig {
 
     #[serde(default)]
     pub behavior: BehaviorConfig,
+
+    #[serde(default)]
+    pub detectors: Vec<DetectorDefinition>,
 
     #[serde(default)]
     pub project_types: BTreeMap<String, CustomProjectTypeRule>,
@@ -155,6 +161,7 @@ impl GlobalConfig {
         let config: GlobalConfig = toml::from_str(&contents)
             .map_err(|e| PadoError::ConfigParse(format!("global config: {}", e)))?;
         libpado::validate_project_type_rules(&config.project_types)?;
+        libpado::validate_detector_definitions(&config.detectors)?;
 
         Ok(config)
     }
@@ -184,9 +191,38 @@ impl GlobalConfig {
         markers
     }
 
-    /// Returns all additional markers configured via `[markers]` and enabled `[project_types.*]`.
+    /// Returns all additional markers configured via `[markers]`, enabled `[project_types.*]`,
+    /// and enabled `[[detectors]]` with `root_marker = true`.
     pub fn effective_markers(&self) -> Vec<String> {
-        libpado::collect_effective_markers(&self.markers.additional, &self.project_types)
+        let mut markers =
+            libpado::collect_effective_markers(&self.markers.additional, &self.project_types);
+        for det in &self.detectors {
+            if !det.enabled || !det.root_marker {
+                continue;
+            }
+            for m in det
+                .match_rule
+                .any_files
+                .iter()
+                .chain(&det.match_rule.all_files)
+                .chain(&det.match_rule.any_directories)
+                .chain(&det.match_rule.all_directories)
+                .chain(&det.match_rule.any_subpaths)
+                .chain(&det.match_rule.all_subpaths)
+            {
+                if !markers.contains(m) {
+                    markers.push(m.clone());
+                }
+            }
+        }
+        markers
+    }
+
+    /// Builds a [`DetectorRegistry`] combining built-in definitions with user `[[detectors]]`
+    /// and legacy `[project_types.*]` rules.
+    pub fn detector_registry(&self) -> DetectorRegistry {
+        DetectorRegistry::with_user_config(&self.detectors, &self.project_types)
+            .unwrap_or_else(|_| DetectorRegistry::builtin())
     }
 
     pub fn format_prompt(&self, name: &str, project_type: &str, path: &str) -> String {

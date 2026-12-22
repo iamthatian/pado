@@ -73,11 +73,11 @@ include = ["**/*.md"]
             .iter()
             .any(|a| a["name"] == "verify" && a["source"] == ".pado.toml")
     );
-    assert!(
-        actions
-            .iter()
-            .any(|a| a["name"] == "build" && a["source"] == "project_types.jai")
-    );
+    assert!(actions.iter().any(|a| {
+        a["name"] == "build"
+            && a["command"] == "jai build.jai"
+            && (a["source"] == "project_types.jai" || a["source"] == "detector:jai")
+    }));
 
     // 3. `pado action resolve verify --format json` resolves without executing.
     let resolve_out = run_pado(

@@ -75,10 +75,11 @@ pub fn run_actions(workspace: bool, format: Option<OutputFormat>, json: bool) ->
     let config_path = root.join(".pado.toml");
     let project_cfg = pado::ProjectConfig::load(&root).context("failed to load .pado.toml")?;
 
-    let specs = libpado::list_commands(
+    let registry = config.detector_registry();
+    let specs = libpado::list_commands_with_registry(
         &root,
         project_cfg.as_ref().map(|c| (c, config_path.as_path())),
-        &config.project_types,
+        &registry,
     );
     let records: Vec<ActionRecord> = specs.iter().map(ActionRecord::from_spec).collect();
 

@@ -50,7 +50,9 @@ Build & Execution:
   exec-all     Execute command in all tracked projects
 
 Project Insight:
+  detect       Fast multi-dimensional project detection with evidence
   inspect      Inspect project, workspace, and VCS metadata
+  types        List registered built-in and custom detectors
   type         Detect and print project type
   files        List project files respecting .gitignore
   find         Find project files matching a pattern
@@ -118,9 +120,32 @@ pub enum Commands {
     #[command(display_order = 4)]
     Completions { shell: clap_complete::Shell },
 
+    #[command(display_order = 8)]
+    Detect {
+        path: Option<PathBuf>,
+        #[arg(long, help = "Explain why each dimension and marker matched")]
+        explain: bool,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+    },
+
     #[command(display_order = 9)]
     Inspect {
         path: Option<PathBuf>,
+        #[arg(long, help = "Explain why each dimension and marker matched")]
+        explain: bool,
+        #[arg(long, value_enum)]
+        format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 10)]
+    Types {
+        #[arg(long, help = "Filter by category (ecosystem, build-system, task-runner, framework, infrastructure, workspace, generic)")]
+        category: Option<String>,
         #[arg(long, value_enum)]
         format: Option<output::OutputFormat>,
         #[arg(long)]
@@ -205,7 +230,7 @@ pub enum Commands {
     #[command(display_order = 15)]
     Tree,
 
-    #[command(display_order = 18)]
+    #[command(display_order = 18, visible_alias = "commands")]
     Actions {
         #[arg(long, value_enum)]
         format: Option<output::OutputFormat>,
@@ -281,6 +306,14 @@ pub enum Commands {
         starred: bool,
         #[arg(long = "type", short = 't')]
         project_type: Option<String>,
+        #[arg(long = "ecosystem")]
+        ecosystem: Option<String>,
+        #[arg(long = "build-system")]
+        build_system: Option<String>,
+        #[arg(long = "workspace-kind", alias = "workspace")]
+        workspace_filter: Option<String>,
+        #[arg(long = "infrastructure")]
+        infrastructure: Option<String>,
         #[arg(long = "tag")]
         tags: Vec<String>,
         #[arg(long)]
@@ -521,6 +554,10 @@ impl Commands {
                 sort_by,
                 starred,
                 project_type,
+                ecosystem,
+                build_system,
+                workspace_filter,
+                infrastructure,
                 tags,
                 checkouts,
             } => list::run_list(list::ListCliArgs {
@@ -533,6 +570,10 @@ impl Commands {
                 sort_by,
                 starred,
                 project_type,
+                ecosystem,
+                build_system,
+                workspace_filter,
+                infrastructure,
                 tags,
                 checkouts,
             }),
@@ -557,9 +598,23 @@ impl Commands {
                 starred,
                 print_only,
             } => list::run_switch(recent, starred, print_only),
-            Commands::Inspect { path, format, json } => {
-                info::run_inspect(path, workspace, format, json)
-            }
+            Commands::Detect {
+                path,
+                explain,
+                format,
+                json,
+            } => info::run_detect(path, workspace, explain, format, json),
+            Commands::Inspect {
+                path,
+                explain,
+                format,
+                json,
+            } => info::run_inspect(path, workspace, explain, format, json),
+            Commands::Types {
+                category,
+                format,
+                json,
+            } => info::run_types(category, format, json),
             Commands::Type => info::run_type(),
             Commands::Files {
                 pattern,
