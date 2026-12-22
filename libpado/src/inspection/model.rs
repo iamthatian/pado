@@ -46,10 +46,11 @@ impl NetworkMode {
 ///
 /// Separate from [`Severity`] so a failed or unreachable provider is never
 /// silently converted into zero findings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionStatus {
     /// Requested inspection completed.
+    #[default]
     Complete,
     /// Some requested data was unavailable.
     Partial,
@@ -290,6 +291,12 @@ pub struct CoverageReport {
     pub metadata_unchecked: usize,
     pub toolchains_detected: usize,
     pub toolchains_probed: usize,
+    #[serde(default)]
+    pub unsupported_components: usize,
+    #[serde(default)]
+    pub unresolved_components: usize,
+    #[serde(default)]
+    pub skipped_components: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_reasons: Vec<String>,
 }
@@ -317,12 +324,6 @@ pub struct ReportSummary {
     pub suppressed: usize,
     pub observations: usize,
     pub status: ExecutionStatus,
-}
-
-impl Default for ExecutionStatus {
-    fn default() -> Self {
-        ExecutionStatus::Complete
-    }
 }
 
 /// Planned external operation reported in `--dry-run` mode.
@@ -381,11 +382,12 @@ impl InspectionReport {
             .any(|p| matches!(p.status, ExecutionStatus::Failed));
         let any_incomplete = self.providers.values().any(|p| !p.status.is_complete())
             || self.coverage.advisory_unchecked > 0
-            || self.coverage.metadata_unchecked > 0;
+            || self.coverage.metadata_unchecked > 0
+            || self.coverage.unsupported_components > 0
+            || self.coverage.unresolved_components > 0
+            || self.coverage.skipped_components > 0;
 
-        let status = if any_failed {
-            ExecutionStatus::Partial
-        } else if any_incomplete {
+        let status = if any_failed || any_incomplete {
             ExecutionStatus::Partial
         } else {
             ExecutionStatus::Complete

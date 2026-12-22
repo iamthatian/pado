@@ -4,6 +4,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::inspection::inventory::custom::CustomExtractorConfig;
 use crate::inspection::model::{Finding, NetworkMode, Severity};
 
 /// Policy action for an individual rule ID.
@@ -86,7 +87,7 @@ impl NetworkLimitsConfig {
     }
 }
 
-/// Per-provider toggle, TTL, and authentication mode.
+/// Per-provider toggle, TTL, authentication mode, and explicitly trusted hosts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
     #[serde(default = "default_true")]
@@ -97,6 +98,8 @@ pub struct ProviderConfig {
     pub authentication: Option<String>,
     #[serde(default)]
     pub base_url: Option<String>,
+    #[serde(default)]
+    pub trusted_hosts: Vec<String>,
 }
 
 impl Default for ProviderConfig {
@@ -106,6 +109,7 @@ impl Default for ProviderConfig {
             ttl: default_provider_ttl(),
             authentication: None,
             base_url: None,
+            trusted_hosts: Vec::new(),
         }
     }
 }
@@ -342,6 +346,8 @@ pub struct HealthConfig {
     pub exceptions: Vec<FindingException>,
     #[serde(default)]
     pub checks: Vec<CustomCheckConfig>,
+    #[serde(default)]
+    pub extractors: Vec<CustomExtractorConfig>,
 }
 
 impl Default for HealthConfig {
@@ -358,6 +364,7 @@ impl Default for HealthConfig {
             licenses: LicensePolicy::default(),
             exceptions: Vec::new(),
             checks: Vec::new(),
+            extractors: Vec::new(),
         }
     }
 }
@@ -378,6 +385,8 @@ pub struct ProjectHealthConfig {
     pub licenses: Option<LicensePolicy>,
     #[serde(default)]
     pub checks: Vec<CustomCheckConfig>,
+    #[serde(default)]
+    pub extractors: Vec<CustomExtractorConfig>,
 }
 
 /// Effective policy engine combining global defaults with per-project overrides.
@@ -542,6 +551,7 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "24h".to_string(),
             authentication: None,
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
     map.insert(
@@ -551,6 +561,7 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "6h".to_string(),
             authentication: None,
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
     map.insert(
@@ -560,6 +571,7 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "7d".to_string(),
             authentication: None,
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
     map.insert(
@@ -569,6 +581,7 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "5m".to_string(),
             authentication: Some("environment".to_string()),
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
     map.insert(
@@ -578,6 +591,7 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "5m".to_string(),
             authentication: Some("environment".to_string()),
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
     map.insert(
@@ -587,6 +601,7 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "5m".to_string(),
             authentication: Some("environment".to_string()),
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
     map.insert(
@@ -596,6 +611,7 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "24h".to_string(),
             authentication: None,
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
     map.insert(
@@ -605,8 +621,35 @@ fn default_providers() -> BTreeMap<String, ProviderConfig> {
             ttl: "7d".to_string(),
             authentication: None,
             base_url: None,
+            trusted_hosts: Vec::new(),
         },
     );
+    // Native public registries (used automatically when deps.dev doesn't support an ecosystem
+    // or is disabled).
+    for (name, ttl) in [
+        ("crates-io", "6h"),
+        ("npm", "6h"),
+        ("pypi", "6h"),
+        ("packagist", "6h"),
+        ("pub-dev", "6h"),
+        ("hex-pm", "6h"),
+        ("jsr", "6h"),
+        ("terraform-registry", "24h"),
+        ("oci-registry", "6h"),
+        ("cisa-kev", "24h"),
+        ("first-epss", "24h"),
+    ] {
+        map.insert(
+            name.to_string(),
+            ProviderConfig {
+                enabled: true,
+                ttl: ttl.to_string(),
+                authentication: None,
+                base_url: None,
+                trusted_hosts: Vec::new(),
+            },
+        );
+    }
     map
 }
 
