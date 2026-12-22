@@ -30,3 +30,8 @@ tempfile = "3.27"
 criterion = "0.8"
 proptest = "1.12"
 gix = { version = "0.91", default-features = false, features = ["sha1", "status"] }
+semver = { version = "1.0", features = ["serde"] }
+spdx = "0.10"
+serde_yaml_ng = "0.10"
+ureq = { version = "3.0", default-features = false, features = ["json", "rustls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }

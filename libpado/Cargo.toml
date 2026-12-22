@@ -17,7 +17,11 @@ config = ["serde", "dep:toml"]
 registry = ["dep:chrono"]
 persistence-json = ["registry", "serde", "dep:serde_json", "dep:tempfile"]
 vcs-git = ["dep:gix"]
-full = ["config", "registry", "persistence-json", "vcs-git"]
+inspection = ["serde", "config", "dep:serde_json", "dep:chrono", "dep:semver", "dep:spdx"]
+inventory = ["inspection", "dep:serde_yaml_ng"]
+network = ["inspection", "dep:ureq", "dep:rusqlite"]
+external-tools = ["inspection"]
+full = ["config", "registry", "persistence-json", "vcs-git", "inspection", "inventory", "network", "external-tools"]
 
 [dependencies]
 phf.workspace = true
@@ -31,6 +35,11 @@ toml = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 gix = { workspace = true, optional = true }
+semver = { workspace = true, optional = true }
+spdx = { workspace = true, optional = true }
+serde_yaml_ng = { workspace = true, optional = true }
+ureq = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
 
 [build-dependencies]
 serde = { workspace = true }
