@@ -1,0 +1,375 @@
+//! Optional external scanner adapters (Syft, OSV-Scanner) and custom health checks.
+//!
+//! Enforces strict execution boundaries:
+//! - External tools only run when explicitly authorized (`allow_external_tools = true`).
+//! - Repository-defined `.pado.toml` checks NEVER run unless `allow_repo_checks = true`.
+//! - All subprocess invocations have bounded output size and timeout handling.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::inspection::context::ProjectContext;
+use crate::inspection::evidence::{EvidenceKind, EvidenceStore, Freshness};
+use crate::inspection::inventory::{DependencyInventory, sbom};
+use crate::inspection::model::{CheckCategory, DiagnosticSubject, Finding, Observation, Severity};
+use crate::inspection::policy::{CustomCheckAdapter, CustomCheckConfig};
+use crate::inspection::providers::osv::{AdvisorySeverity, NormalizedAdvisory};
+
+const MAX_TOOL_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
+/// Runs a subprocess with a wall-clock timeout and bounded stdout/stderr capture.
+fn run_bounded_command(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    timeout_secs: u64,
+) -> Result<(i32, String, String), String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to launch '{program}': {e}"))?;
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    loop {
+        match child.try_wait() {
+            Ok(Some(_status)) => {
+                let out = child
+                    .wait_with_output()
+                    .map_err(|e| format!("failed reading output of '{program}': {e}"))?;
+                let stdout = truncate_utf8(&out.stdout, MAX_TOOL_OUTPUT_BYTES);
+                let stderr = truncate_utf8(&out.stderr, MAX_TOOL_OUTPUT_BYTES);
+                return Ok((out.status.code().unwrap_or(1), stdout, stderr));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("'{program}' timed out after {timeout_secs}s"));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("error waiting for '{program}': {e}"));
+            }
+        }
+    }
+}
+
+fn truncate_utf8(bytes: &[u8], limit: usize) -> String {
+    let slice = if bytes.len() > limit {
+        &bytes[..limit]
+    } else {
+        bytes
+    };
+    String::from_utf8_lossy(slice).into_owned()
+}
+
+/// Runs `syft` to generate a CycloneDX JSON SBOM and imports it into a [`DependencyInventory`].
+pub fn extract_with_syft(
+    project: &ProjectContext,
+    evidence: &mut EvidenceStore,
+    timeout_secs: u64,
+) -> Result<DependencyInventory, String> {
+    let args = vec![
+        format!("dir:{}", project.root.display()),
+        "-o".to_string(),
+        "cyclonedx-json".to_string(),
+    ];
+    let (code, stdout, stderr) = run_bounded_command("syft", &args, &project.root, timeout_secs)?;
+    if code != 0 {
+        return Err(format!("syft exited with status {code}: {}", stderr.trim()));
+    }
+    let _ev = evidence.add(
+        EvidenceKind::ExternalTool {
+            tool: "syft".to_string(),
+            version: None,
+        },
+        None,
+    );
+    sbom::import_sbom_str(&stdout, &project.root.join("syft.cdx.json"), evidence)
+}
+
+/// Runs `osv-scanner --format json` and normalizes findings into [`NormalizedAdvisory`] records.
+pub fn scan_with_osv_scanner(
+    project: &ProjectContext,
+    evidence: &mut EvidenceStore,
+    timeout_secs: u64,
+) -> Result<Vec<(String, NormalizedAdvisory)>, String> {
+    let args = vec![
+        "scan".to_string(),
+        "--format".to_string(),
+        "json".to_string(),
+        project.root.to_string_lossy().into_owned(),
+    ];
+    let (code, stdout, stderr) =
+        run_bounded_command("osv-scanner", &args, &project.root, timeout_secs)?;
+    // osv-scanner exits 0 (no vulns) or 1 (vulns found); >1 indicates error
+    if code > 1 {
+        return Err(format!(
+            "osv-scanner exited with status {code}: {}",
+            stderr.trim()
+        ));
+    }
+    let _ev = evidence.add(
+        EvidenceKind::ExternalTool {
+            tool: "osv-scanner".to_string(),
+            version: None,
+        },
+        None,
+    );
+
+    let doc: serde_json::Value = serde_json::from_str(&stdout)
+        .map_err(|e| format!("invalid osv-scanner JSON output: {e}"))?;
+    let mut found = Vec::new();
+
+    if let Some(results) = doc.get("results").and_then(|v| v.as_array()) {
+        for res in results {
+            if let Some(packages) = res.get("packages").and_then(|v| v.as_array()) {
+                for pkg in packages {
+                    let pkg_name = pkg
+                        .get("package")
+                        .and_then(|p| p.get("name"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown");
+                    if let Some(vulns) = pkg.get("vulnerabilities").and_then(|v| v.as_array()) {
+                        for v in vulns {
+                            let id = v
+                                .get("id")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("UNKNOWN")
+                                .to_string();
+                            let aliases: Vec<String> = v
+                                .get("aliases")
+                                .and_then(|a| a.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str().map(str::to_string))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let summary = v
+                                .get("summary")
+                                .and_then(|s| s.as_str())
+                                .map(str::to_string);
+                            found.push((
+                                pkg_name.to_string(),
+                                NormalizedAdvisory {
+                                    id,
+                                    aliases,
+                                    summary,
+                                    severity: AdvisorySeverity::Unknown,
+                                    severity_vectors: Vec::new(),
+                                    fixed_versions: Vec::new(),
+                                    published: None,
+                                    modified: None,
+                                    withdrawn: None,
+                                    references: Vec::new(),
+                                    freshness: Freshness::Live,
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(found)
+}
+
+/// Runs configured custom health checks (`[[health.checks]]`), respecting trust boundaries.
+///
+/// Repository-defined checks in `repo_checks` are skipped unless `allow_repo_checks` is `true`.
+pub fn run_custom_checks(
+    project: &ProjectContext,
+    global_checks: &[CustomCheckConfig],
+    repo_checks: &[CustomCheckConfig],
+    allow_repo_checks: bool,
+    evidence: &mut EvidenceStore,
+) -> (Vec<Observation>, Vec<Finding>) {
+    let mut observations = Vec::new();
+    let mut findings = Vec::new();
+
+    let mut active_checks: Vec<&CustomCheckConfig> = global_checks.iter().collect();
+    if allow_repo_checks {
+        active_checks.extend(repo_checks.iter());
+    } else if !repo_checks.is_empty() {
+        observations.push(Observation {
+            id: "external.repo-checks-skipped".to_string(),
+            category: CheckCategory::External,
+            subject: DiagnosticSubject::Project {
+                name: project.name.clone(),
+                root: project.root.clone(),
+            },
+            summary: format!(
+                "Skipped {} repository-defined custom check(s) (requires explicit authorization)",
+                repo_checks.len()
+            ),
+            data: serde_json::json!({ "skipped_count": repo_checks.len() }),
+            evidence: Vec::new(),
+        });
+    }
+
+    for check in active_checks {
+        if !check_applies(check, project) || check.command.is_empty() {
+            continue;
+        }
+        let program = &check.command[0];
+        let args: Vec<String> = check.command[1..].to_vec();
+        let ev = evidence.add(
+            EvidenceKind::ExternalTool {
+                tool: check.id.clone(),
+                version: None,
+            },
+            Some(check.command.join(" ")),
+        );
+
+        match run_bounded_command(program, &args, &project.root, check.timeout_secs()) {
+            Ok((code, stdout, stderr)) => match check.adapter {
+                CustomCheckAdapter::ExitStatus => {
+                    if code == 0 {
+                        observations.push(Observation {
+                            id: format!("custom.{}", check.id),
+                            category: CheckCategory::External,
+                            subject: DiagnosticSubject::Custom {
+                                label: check.id.clone(),
+                            },
+                            summary: format!("Custom check '{}' passed", check.id),
+                            data: serde_json::json!({ "exit_code": 0 }),
+                            evidence: vec![ev],
+                        });
+                    } else {
+                        let snippet = if !stderr.trim().is_empty() {
+                            stderr.trim().lines().take(5).collect::<Vec<_>>().join(" | ")
+                        } else {
+                            stdout.trim().lines().take(5).collect::<Vec<_>>().join(" | ")
+                        };
+                        findings.push(Finding {
+                            rule_id: format!("custom.{}", check.id),
+                            category: CheckCategory::External,
+                            severity: check.severity,
+                            subject: DiagnosticSubject::Custom {
+                                label: check.id.clone(),
+                            },
+                            message: format!("Custom check '{}' failed (exit {})", check.id, code),
+                            details: serde_json::json!({
+                                "exit_code": code,
+                                "output": snippet,
+                            }),
+                            evidence: vec![ev],
+                            explanation: None,
+                            suppressed: false,
+                            suppression_reason: None,
+                            exception_expires: None,
+                        });
+                    }
+                }
+                CustomCheckAdapter::PadoJson => {
+                    if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&stdout) {
+                        if let Some(arr) = doc.get("findings").and_then(|v| v.as_array()) {
+                            for item in arr {
+                                let msg = item
+                                    .get("message")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("custom check finding")
+                                    .to_string();
+                                let sev = item
+                                    .get("severity")
+                                    .and_then(|v| v.as_str())
+                                    .and_then(|s| match s {
+                                        "error" => Some(Severity::Error),
+                                        "warning" => Some(Severity::Warning),
+                                        "info" => Some(Severity::Info),
+                                        _ => None,
+                                    })
+                                    .unwrap_or(check.severity);
+                                let rule_id = item
+                                    .get("rule_id")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| format!("custom.{}", check.id));
+                                findings.push(Finding {
+                                    rule_id,
+                                    category: CheckCategory::External,
+                                    severity: sev,
+                                    subject: DiagnosticSubject::Custom {
+                                        label: check.id.clone(),
+                                    },
+                                    message: msg,
+                                    details: item.get("details").cloned().unwrap_or(serde_json::Value::Null),
+                                    evidence: vec![ev.clone()],
+                                    explanation: None,
+                                    suppressed: false,
+                                    suppression_reason: None,
+                                    exception_expires: None,
+                                });
+                            }
+                        }
+                    } else if code != 0 {
+                        findings.push(Finding {
+                            rule_id: format!("custom.{}", check.id),
+                            category: CheckCategory::External,
+                            severity: check.severity,
+                            subject: DiagnosticSubject::Custom {
+                                label: check.id.clone(),
+                            },
+                            message: format!(
+                                "Custom check '{}' exited with {} and non-JSON output",
+                                check.id, code
+                            ),
+                            details: serde_json::Value::Null,
+                            evidence: vec![ev],
+                            explanation: None,
+                            suppressed: false,
+                            suppression_reason: None,
+                            exception_expires: None,
+                        });
+                    }
+                }
+            },
+            Err(err) => {
+                findings.push(Finding {
+                    rule_id: format!("custom.{}", check.id),
+                    category: CheckCategory::External,
+                    severity: Severity::Warning,
+                    subject: DiagnosticSubject::Custom {
+                        label: check.id.clone(),
+                    },
+                    message: format!("Custom check '{}' could not run: {}", check.id, err),
+                    details: serde_json::Value::Null,
+                    evidence: vec![ev],
+                    explanation: None,
+                    suppressed: false,
+                    suppression_reason: None,
+                    exception_expires: None,
+                });
+            }
+        }
+    }
+
+    (observations, findings)
+}
+
+fn check_applies(check: &CustomCheckConfig, project: &ProjectContext) -> bool {
+    let Some(ref when) = check.when else {
+        return true;
+    };
+    if let Some(ref eco) = when.ecosystem
+        && !project.has_ecosystem(eco)
+    {
+        return false;
+    }
+    if let Some(ref file) = when.file
+        && !project.entries.contains(file)
+        && !project.root.join(file).exists()
+    {
+        return false;
+    }
+    true
+}
