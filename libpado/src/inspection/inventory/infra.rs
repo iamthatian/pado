@@ -408,27 +408,27 @@ impl InventoryExtractor for HomebrewExtractor {
             if t.starts_with('#') {
                 continue;
             }
-            if t.starts_with("brew ") || t.starts_with("cask ") {
-                if let Some(name) = t.split('"').nth(1).or_else(|| t.split('\'').nth(1)) {
-                    inventory.declarations.push(DependencyDeclaration {
-                        owner: owner.clone(),
-                        package: PackageIdentity::with_kind(
-                            ComponentKind::SystemPackage,
-                            eco.clone(),
-                            name,
-                            None,
-                            PackageSource::Registry(RegistryIdentity::public(
-                                "https://formulae.brew.sh",
-                            )),
-                        ),
-                        requirement: None,
-                        scope: DependencyScope::Runtime,
-                        platform: None,
-                        features: Vec::new(),
-                        alias_of: None,
-                        evidence: ev.clone(),
-                    });
-                }
+            if (t.starts_with("brew ") || t.starts_with("cask "))
+                && let Some(name) = t.split('"').nth(1).or_else(|| t.split('\'').nth(1))
+            {
+                inventory.declarations.push(DependencyDeclaration {
+                    owner: owner.clone(),
+                    package: PackageIdentity::with_kind(
+                        ComponentKind::SystemPackage,
+                        eco.clone(),
+                        name,
+                        None,
+                        PackageSource::Registry(RegistryIdentity::public(
+                            "https://formulae.brew.sh",
+                        )),
+                    ),
+                    requirement: None,
+                    scope: DependencyScope::Runtime,
+                    platform: None,
+                    features: Vec::new(),
+                    alias_of: None,
+                    evidence: ev.clone(),
+                });
             }
         }
         Ok(inventory)

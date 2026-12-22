@@ -1,7 +1,7 @@
-//! Configurable structured dependency extractors (JSON, TOML).
+//! Configurable structured dependency extractors (JSON, TOML, YAML).
 //!
 //! Allows projects to declare custom dependency files in configuration without
-//! modifying Rust source code.
+//! modifying Rust source code. Supports dot-separated field/collection paths.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -80,31 +80,35 @@ impl CustomExtractorConfig {
                 "toml" => toml::from_str::<toml::Value>(&raw)
                     .ok()
                     .and_then(|v| serde_json::to_value(v).ok()),
+                #[cfg(feature = "inventory")]
+                "yaml" | "yml" => serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&raw)
+                    .ok()
+                    .and_then(|v| serde_json::to_value(v).ok()),
                 _ => None,
             };
             let Some(doc) = parsed else {
                 continue;
             };
-            let Some(items) = doc.get(&self.collection).and_then(|v| v.as_array()) else {
+            let Some(items) = resolve_dot_path(&doc, &self.collection).and_then(|v| v.as_array()) else {
                 continue;
             };
             let ev = evidence.add(EvidenceKind::Manifest { path }, None);
             for item in items {
-                let Some(name) = item.get(&self.fields.name).and_then(|v| v.as_str()) else {
+                let Some(name) = resolve_dot_path(item, &self.fields.name).and_then(|v| v.as_str()) else {
                     continue;
                 };
                 let version = self
                     .fields
                     .version
                     .as_deref()
-                    .and_then(|k| item.get(k))
+                    .and_then(|k| resolve_dot_path(item, k))
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
                 let repo = self
                     .fields
                     .repository
                     .as_deref()
-                    .and_then(|k| item.get(k))
+                    .and_then(|k| resolve_dot_path(item, k))
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
                 let source = match repo {
@@ -135,4 +139,12 @@ impl CustomExtractorConfig {
         }
         inventory
     }
+}
+
+fn resolve_dot_path<'a>(root: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    let mut current = root;
+    for segment in path.split('.').filter(|s| !s.is_empty()) {
+        current = current.get(segment)?;
+    }
+    Some(current)
 }

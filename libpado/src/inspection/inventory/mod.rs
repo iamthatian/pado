@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use crate::inspection::context::{EcosystemId, ProjectContext};
 use crate::inspection::evidence::{EvidenceId, EvidenceStore};
@@ -29,22 +30,50 @@ use crate::inspection::evidence::{EvidenceId, EvidenceStore};
 pub struct PackageUrl(String);
 
 impl PackageUrl {
-    /// Builds a normalized PURL from ecosystem, package name, and optional version.
+    /// Builds a specification-compliant normalized PURL from ecosystem, package name, and optional version.
     pub fn build(ecosystem: &EcosystemId, name: &str, version: Option<&str>) -> Self {
         let purl_type = ecosystem.purl_type();
-        let encoded_name = match purl_type {
-            "npm" if name.starts_with('@') => {
-                if let Some((scope, pkg)) = name.split_once('/') {
-                    format!("%40{}/{}", &scope[1..], pkg)
-                } else {
-                    name.replace('@', "%40")
+        let (namespace, pkg_name): (Option<String>, String) = match purl_type {
+            "npm" if name.starts_with('@') => match name.split_once('/') {
+                Some((scope, pkg)) => (Some(scope.to_string()), pkg.to_string()),
+                None => (None, name.to_string()),
+            },
+            "maven" => match name.split_once(':') {
+                Some((group, artifact)) => (Some(group.to_string()), artifact.to_string()),
+                None => (None, name.to_string()),
+            },
+            "composer" => match name.split_once('/') {
+                Some((vendor, pkg)) => (
+                    Some(vendor.to_ascii_lowercase()),
+                    pkg.to_ascii_lowercase(),
+                ),
+                None => (None, name.to_ascii_lowercase()),
+            },
+            "golang" => match name.rsplit_once('/') {
+                Some((ns, pkg)) if !ns.is_empty() && !pkg.is_empty() => {
+                    (Some(ns.to_string()), pkg.to_string())
                 }
-            }
-            "pypi" => name.to_ascii_lowercase().replace('_', "-"),
-            _ => name.to_string(),
+                _ => (None, name.to_string()),
+            },
+            "pypi" => (None, name.to_ascii_lowercase().replace('_', "-")),
+            _ => (None, name.to_string()),
         };
 
-        let mut s = format!("pkg:{purl_type}/{encoded_name}");
+        if let Ok(mut purl) = packageurl::PackageUrl::new(purl_type, pkg_name.as_str()) {
+            if let Some(ref ns) = namespace {
+                let _ = purl.with_namespace(ns.as_str());
+            }
+            if let Some(ver) = version.filter(|v| !v.is_empty()) {
+                let _ = purl.with_version(ver);
+            }
+            return Self(purl.to_string());
+        }
+
+        // Fallback if type or name contains characters outside strict PURL grammar
+        let mut s = match namespace {
+            Some(ns) => format!("pkg:{purl_type}/{ns}/{pkg_name}"),
+            None => format!("pkg:{purl_type}/{pkg_name}"),
+        };
         if let Some(ver) = version.filter(|v| !v.is_empty()) {
             s.push('@');
             s.push_str(ver);
@@ -54,11 +83,9 @@ impl PackageUrl {
 
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
-        if trimmed.starts_with("pkg:") && trimmed.contains('/') {
-            Some(Self(trimmed.to_string()))
-        } else {
-            None
-        }
+        packageurl::PackageUrl::from_str(trimmed)
+            .ok()
+            .map(|p| Self(p.to_string()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -541,25 +568,8 @@ pub trait InventoryExtractor {
     fn descriptor(&self) -> ExtractorDescriptor;
     fn supports(&self, project: &ProjectContext) -> SupportLevel;
     fn capabilities(&self) -> EcosystemCapabilities {
-        let desc = self.descriptor();
-        let first_eco = desc.ecosystems.first().map(|e| EcosystemId::new(e));
-        EcosystemCapabilities {
-            recognition: true,
-            declarations: true,
-            resolved_inventory: true,
-            dependency_graph: false,
-            version_comparison: true,
-            update_candidates: first_eco
-                .as_ref()
-                .is_some_and(|e| e.deps_dev_system().is_some()),
-            advisories: first_eco
-                .as_ref()
-                .is_some_and(|e| e.osv_ecosystem().is_some()),
-            licensing: first_eco
-                .as_ref()
-                .is_some_and(|e| e.deps_dev_system().is_some()),
-            lifecycle: false,
-        }
+        // Capabilities default to unsupported and must be explicitly enabled by tested extractors.
+        EcosystemCapabilities::default()
     }
     fn extract(
         &self,
@@ -599,7 +609,8 @@ pub fn builtin_extractors() -> Vec<Box<dyn InventoryExtractor>> {
     ]
 }
 
-/// Runs all matching built-in native extractors for `project` and merges their inventories.
+/// Runs all matching built-in native extractors for `project` (and any declared workspace
+/// members) and merges their inventories consistently.
 pub fn extract_project_inventory(
     project: &ProjectContext,
     evidence: &mut EvidenceStore,
@@ -611,7 +622,7 @@ pub fn extract_project_inventory(
     let mut all_resolved = true;
     let mut all_declared = true;
 
-    for ext in extractors {
+    for ext in &extractors {
         if ext.supports(project) == SupportLevel::None {
             continue;
         }
@@ -635,6 +646,59 @@ pub fn extract_project_inventory(
                     message: format!("{} extractor failed: {}", ext.descriptor().id, err),
                     is_error: true,
                 });
+            }
+        }
+    }
+
+    // Consistently inspect declared workspace members across all non-Cargo ecosystems
+    // (CargoExtractor already inspects Cargo workspace members with root Cargo.lock inheritance).
+    if let Some(ref ws) = project.workspace {
+        for member in &ws.declared_members {
+            if member.path == project.root || !member.path.is_dir() {
+                continue;
+            }
+            let Ok(member_ctx) = ProjectContext::discover(&member.path) else {
+                continue;
+            };
+            for ext in &extractors {
+                if ext.descriptor().id == "cargo-native" {
+                    continue;
+                }
+                if ext.supports(&member_ctx) == SupportLevel::None {
+                    continue;
+                }
+                matched_any = true;
+                match ext.extract(&member_ctx, evidence) {
+                    Ok(mut inv) => {
+                        for comp in &mut inv.components {
+                            if comp.workspace_member.is_none() {
+                                comp.workspace_member = Some(member.name.clone());
+                            }
+                        }
+                        if inv.completeness != InventoryCompleteness::Resolved {
+                            all_resolved = false;
+                        }
+                        if inv.completeness != InventoryCompleteness::Declared {
+                            all_declared = false;
+                        }
+                        combined.merge(inv);
+                    }
+                    Err(err) => {
+                        all_resolved = false;
+                        all_declared = false;
+                        combined.diagnostics.push(ExtractionDiagnostic {
+                            rule_id: "manifest.invalid".to_string(),
+                            path: Some(member.path.clone()),
+                            message: format!(
+                                "{} extractor failed for workspace member '{}': {}",
+                                ext.descriptor().id,
+                                member.name,
+                                err
+                            ),
+                            is_error: true,
+                        });
+                    }
+                }
             }
         }
     }

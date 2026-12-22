@@ -11,10 +11,19 @@ use crate::inspection::context::{EcosystemId, ProjectContext};
 use crate::inspection::evidence::{EvidenceKind, EvidenceStore};
 use crate::inspection::inventory::{
     ComponentId, DependencyDeclaration, DependencyEdge, DependencyInventory, DependencyScope,
-    ExtractionDiagnostic, ExtractorDescriptor, GitSource, InventoryCompleteness,
-    InventoryExtractor, PackageIdentity, PackageSource, RegistryIdentity, ResolvedComponent,
-    SupportLevel,
+    EcosystemCapabilities, ExtractionDiagnostic, ExtractorDescriptor, GitSource,
+    InventoryCompleteness, InventoryExtractor, PackageIdentity, PackageSource, RegistryIdentity,
+    ResolvedComponent, SupportLevel,
 };
+
+type ParsedCargoLockPkg = (
+    ComponentId,
+    String,
+    String,
+    PackageSource,
+    Option<String>,
+    Vec<String>,
+);
 
 const CRATES_IO_INDEX: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
@@ -38,6 +47,20 @@ impl InventoryExtractor for CargoExtractor {
             }
         } else {
             SupportLevel::None
+        }
+    }
+
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: true,
+            resolved_inventory: true,
+            dependency_graph: true,
+            version_comparison: true,
+            update_candidates: true,
+            advisories: true,
+            licensing: true,
+            lifecycle: false,
         }
     }
 
@@ -194,7 +217,7 @@ impl InventoryExtractor for CargoExtractor {
 
             // Index packages by (name, version) -> ComponentId and name -> Vec<ComponentId>
             let mut by_name: BTreeMap<String, Vec<(String, ComponentId)>> = BTreeMap::new();
-            let mut parsed_pkgs: Vec<(ComponentId, String, String, PackageSource, Option<String>, Vec<String>)> = Vec::new();
+            let mut parsed_pkgs: Vec<ParsedCargoLockPkg> = Vec::new();
 
             for pkg in &packages {
                 let Some(name) = pkg.get("name").and_then(|v| v.as_str()) else {

@@ -10,8 +10,8 @@ use crate::inspection::context::{EcosystemId, ProjectContext};
 use crate::inspection::evidence::{EvidenceKind, EvidenceStore};
 use crate::inspection::inventory::{
     ComponentId, DependencyDeclaration, DependencyEdge, DependencyInventory, DependencyScope,
-    ExtractorDescriptor, InventoryCompleteness, InventoryExtractor, PackageIdentity, PackageSource,
-    RegistryIdentity, ResolvedComponent, SupportLevel,
+    EcosystemCapabilities, ExtractorDescriptor, InventoryCompleteness, InventoryExtractor,
+    PackageIdentity, PackageSource, RegistryIdentity, ResolvedComponent, SupportLevel,
 };
 
 pub struct GoExtractor;
@@ -32,6 +32,20 @@ impl InventoryExtractor for GoExtractor {
             SupportLevel::Partial
         } else {
             SupportLevel::None
+        }
+    }
+
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: true,
+            resolved_inventory: true,
+            dependency_graph: false,
+            version_comparison: true,
+            update_candidates: true,
+            advisories: true,
+            licensing: true,
+            lifecycle: false,
         }
     }
 

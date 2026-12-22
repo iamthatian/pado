@@ -7,9 +7,9 @@ use std::fs;
 use crate::inspection::context::{EcosystemId, ProjectContext};
 use crate::inspection::evidence::{EvidenceKind, EvidenceStore};
 use crate::inspection::inventory::{
-    ComponentId, DependencyEdge, DependencyInventory, DependencyScope, ExtractionDiagnostic,
-    ExtractorDescriptor, GitSource, InventoryCompleteness, InventoryExtractor, PackageIdentity,
-    PackageSource, ResolvedComponent, SupportLevel,
+    ComponentId, DependencyEdge, DependencyInventory, DependencyScope, EcosystemCapabilities,
+    ExtractionDiagnostic, ExtractorDescriptor, GitSource, InventoryCompleteness,
+    InventoryExtractor, PackageIdentity, PackageSource, ResolvedComponent, SupportLevel,
 };
 
 pub struct SwiftExtractor;
@@ -30,6 +30,20 @@ impl InventoryExtractor for SwiftExtractor {
             SupportLevel::Partial
         } else {
             SupportLevel::None
+        }
+    }
+
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: false,
+            resolved_inventory: true,
+            dependency_graph: false,
+            version_comparison: true,
+            update_candidates: false,
+            advisories: true,
+            licensing: false,
+            lifecycle: false,
         }
     }
 
