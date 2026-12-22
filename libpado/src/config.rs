@@ -24,6 +24,10 @@ pub struct ProjectConfig {
 
     #[serde(default)]
     pub search: crate::search::SearchConfig,
+
+    #[cfg(feature = "inspection")]
+    #[serde(default)]
+    pub health: Option<crate::inspection::policy::ProjectHealthConfig>,
 }
 
 impl ProjectConfig {

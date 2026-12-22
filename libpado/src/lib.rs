@@ -41,6 +41,8 @@ pub mod config;
 pub mod error;
 pub mod exclude;
 pub mod index;
+#[cfg(feature = "inspection")]
+pub mod inspection;
 pub mod project;
 #[cfg(feature = "registry")]
 pub mod registry;
