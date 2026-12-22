@@ -23,9 +23,13 @@ use crate::inspection::model::{
 use crate::inspection::policy::{HealthConfig, LicenseEvaluation, PolicyEngine, RuleAction};
 use crate::inspection::providers::deps_dev;
 use crate::inspection::providers::endoflife;
-use crate::inspection::providers::forge::{self, CiStatus, ForgeCiReport, ForgeRepoRef};
+use crate::inspection::providers::forge::{self, CiStatus, ForgeCiReport, ForgeKind, ForgeRepoRef};
 use crate::inspection::providers::osv::{self, NormalizedAdvisory};
-use crate::inspection::providers::{ProviderRuntime, is_public_lookup_allowed};
+use crate::inspection::providers::registries;
+use crate::inspection::providers::security_enrichment;
+use crate::inspection::providers::{
+    MetadataProviderRoute, ProviderRuntime, is_public_lookup_allowed, route_metadata_provider,
+};
 use crate::inspection::toolchains::{
     ToolchainEntry, ToolchainStatus, extract_toolchain_requirements, probe_toolchains,
 };
@@ -267,6 +271,21 @@ pub fn inspect_project_health(
         DependencyInventory::default()
     };
 
+    // Invoke configured custom declarative extractors (safe static file reads, no subprocesses)
+    if want_deps {
+        let project_extractors = project_cfg
+            .as_ref()
+            .and_then(|c| c.health.as_ref())
+            .map(|h| h.extractors.as_slice())
+            .unwrap_or(&[]);
+        for ext in global_config.extractors.iter().chain(project_extractors) {
+            let custom_inv = ext.extract(&ctx.root, &ctx.name, &mut evidence);
+            if !custom_inv.is_empty() || !custom_inv.diagnostics.is_empty() {
+                inventory.merge(custom_inv);
+            }
+        }
+    }
+
     for diag in &inventory.diagnostics {
         raw_findings.push((
             Finding {
@@ -306,6 +325,14 @@ pub fn inspect_project_health(
         .iter()
         .filter(|c| c.package.source != PackageSource::Workspace)
         .count();
+    coverage.unresolved_components = inventory
+        .components
+        .iter()
+        .filter(|c| c.package.source != PackageSource::Workspace && c.package.version.is_none())
+        .count();
+    if coverage.declared_packages > 0 && coverage.resolved_packages == 0 {
+        coverage.unresolved_components += coverage.declared_packages;
+    }
 
     // Check unknown dependency sources if requested
     if options.includes(CheckCategory::Sources) {
@@ -523,19 +550,34 @@ pub fn inspect_project_health(
         if options.use_osv_scanner
             && (options.allow_external_tools || global_config.allow_external_tools)
         {
-            match adapters::scan_with_osv_scanner(&ctx, &mut evidence, 60) {
+            match adapters::scan_with_osv_scanner(
+                &ctx,
+                &mut evidence,
+                60,
+                options.network_mode,
+            ) {
                 Ok(items) => {
                     for (pkg_name, adv) in items {
-                        emit_advisory_finding(
-                            &pkg_name,
-                            None,
-                            None,
-                            None,
-                            &adv,
-                            &mut evidence,
-                            &mut raw_findings,
-                        );
                         advisories.entry(pkg_name).or_default().push(adv);
+                    }
+                    enrich_advisories_kev_epss(
+                        &mut runtime,
+                        &policy,
+                        &mut advisories,
+                        &mut providers,
+                    );
+                    for (pkg_name, adv_list) in &advisories {
+                        for adv in adv_list {
+                            emit_advisory_finding(
+                                pkg_name,
+                                None,
+                                None,
+                                None,
+                                adv,
+                                &mut evidence,
+                                &mut raw_findings,
+                            );
+                        }
                     }
                     providers.insert(
                         "osv-scanner".to_string(),
@@ -576,14 +618,15 @@ pub fn inspect_project_health(
                 }
                 if let Some(ref purl) = comp.package.purl {
                     let s = purl.as_str().to_string();
-                    if !purl_to_comp.contains_key(&s) {
-                        public_purls.push(s.clone());
-                        purl_to_comp.insert(s, comp);
+                    if let std::collections::btree_map::Entry::Vacant(e) = purl_to_comp.entry(s.clone()) {
+                        public_purls.push(s);
+                        e.insert(comp);
                     }
                 }
             }
 
             if private_skipped > 0 {
+                coverage.skipped_components += private_skipped;
                 coverage.skipped_reasons.push(format!(
                     "{private_skipped} private/local/unversioned component(s) withheld from public providers"
                 ));
@@ -607,7 +650,10 @@ pub fn inspect_project_health(
                 coverage.advisory_unchecked = osv_res.unchecked_purls.len();
             }
 
-            for (purl, adv_list) in &osv_res.advisories_by_purl {
+            advisories = osv_res.advisories_by_purl;
+            enrich_advisories_kev_epss(&mut runtime, &policy, &mut advisories, &mut providers);
+
+            for (purl, adv_list) in &advisories {
                 let comp = purl_to_comp.get(purl).copied();
                 for adv in adv_list {
                     emit_advisory_finding(
@@ -621,7 +667,6 @@ pub fn inspect_project_health(
                     );
                 }
             }
-            advisories = osv_res.advisories_by_purl;
 
             providers.insert(
                 "osv".to_string(),
@@ -636,19 +681,17 @@ pub fn inspect_project_health(
         }
     }
 
-    // 7b. deps.dev updates, deprecation, and license enrichment (direct public packages)
-    if (options.includes(CheckCategory::Updates)
+    // 7b. Metadata, updates, deprecation, and license enrichment via capability-based provider routing
+    // (deps.dev, native registries, Terraform Registry, and OCI Distribution v2).
+    if options.includes(CheckCategory::Updates)
         || options.includes(CheckCategory::Licensing)
-        || options.includes(CheckCategory::Maintenance))
-        && policy.provider_enabled("deps-dev")
+        || options.includes(CheckCategory::Maintenance)
     {
-        let reqs_before = runtime.requests_made;
-        let hits_before = runtime.cache_hits;
-        let base_url = global_config
+        let deps_dev_base_url = global_config
             .providers
             .get("deps-dev")
             .and_then(|p| p.base_url.as_deref());
-        let ttl = policy.provider_ttl_secs("deps-dev");
+        let deps_dev_ttl = policy.provider_ttl_secs("deps-dev");
 
         // Map declared requirement per (ecosystem, name)
         let mut declared_reqs: BTreeMap<(EcosystemId, String), String> = BTreeMap::new();
@@ -661,8 +704,8 @@ pub fn inspect_project_health(
         }
 
         let mut seen_pkgs: BTreeSet<(EcosystemId, String, String)> = BTreeSet::new();
-        let mut deps_status = ExecutionStatus::Complete;
-        let mut deps_msg: Option<String> = None;
+        let mut routed_status: BTreeMap<String, (ExecutionStatus, Option<String>, usize, usize)> =
+            BTreeMap::new();
 
         for comp in &mut inventory.components {
             if !comp.direct || !is_public_lookup_allowed(comp) {
@@ -680,159 +723,312 @@ pub fn inspect_project_health(
                 continue;
             }
 
-            if options.includes(CheckCategory::Updates) {
-                match deps_dev::fetch_package_versions(
-                    &mut runtime,
-                    base_url,
-                    &comp.package.ecosystem,
-                    &comp.package.name,
-                    ttl,
-                ) {
-                    Ok(pkg_info) => {
-                        coverage.metadata_checked += 1;
-                        let decl_req = declared_reqs
-                            .get(&(comp.package.ecosystem.clone(), comp.package.name.clone()))
-                            .map(String::as_str);
-                        let cand = analyze_updates(
+            let route = route_metadata_provider(comp, &policy);
+            match route {
+                MetadataProviderRoute::DepsDev => {
+                    let reqs_before = runtime.requests_made;
+                    let hits_before = runtime.cache_hits;
+                    let entry = routed_status.entry("deps.dev".to_string()).or_insert((
+                        ExecutionStatus::Complete,
+                        None,
+                        0,
+                        0,
+                    ));
+
+                    if options.includes(CheckCategory::Updates) {
+                        match deps_dev::fetch_package_versions(
+                            &mut runtime,
+                            deps_dev_base_url,
                             &comp.package.ecosystem,
                             &comp.package.name,
-                            decl_req,
+                            deps_dev_ttl,
+                        ) {
+                            Ok(pkg_info) => {
+                                coverage.metadata_checked += 1;
+                                let decl_req = declared_reqs
+                                    .get(&(comp.package.ecosystem.clone(), comp.package.name.clone()))
+                                    .map(String::as_str);
+                                let cand = analyze_updates(
+                                    &comp.package.ecosystem,
+                                    &comp.package.name,
+                                    decl_req,
+                                    resolved_ver,
+                                    &pkg_info.versions,
+                                    pkg_info.default_version.as_deref(),
+                                );
+                                if !cand.comparison_supported {
+                                    coverage.unsupported_components += 1;
+                                }
+                                emit_update_finding_if_needed(
+                                    comp,
+                                    resolved_ver,
+                                    &cand,
+                                    "deps.dev",
+                                    pkg_info.freshness,
+                                    &mut evidence,
+                                    &mut raw_findings,
+                                );
+                                updates.push(cand);
+                            }
+                            Err((ExecutionStatus::Unsupported | ExecutionStatus::Disabled, _)) => {}
+                            Err((st, msg)) => {
+                                coverage.metadata_unchecked += 1;
+                                if entry.0 == ExecutionStatus::Complete {
+                                    entry.0 = st;
+                                    entry.1 = Some(msg);
+                                }
+                            }
+                        }
+                    }
+
+                    if (options.includes(CheckCategory::Maintenance)
+                        || options.includes(CheckCategory::Licensing))
+                        && let Ok(ver_info) = deps_dev::fetch_version_metadata(
+                            &mut runtime,
+                            deps_dev_base_url,
+                            &comp.package.ecosystem,
+                            &comp.package.name,
                             resolved_ver,
-                            &pkg_info.versions,
-                            pkg_info.default_version.as_deref(),
-                        );
-                        if cand.has_compatible_update || cand.has_major_update {
-                            let ev = evidence.add(
-                                EvidenceKind::Remote {
-                                    provider: "deps.dev".to_string(),
-                                    freshness: pkg_info.freshness,
-                                    fetched_at: None,
-                                    reference: None,
-                                },
-                                None,
+                            deps_dev_ttl,
+                        )
+                    {
+                        if comp.licenses.is_empty() && !ver_info.licenses.is_empty() {
+                            comp.licenses = ver_info.licenses.clone();
+                        }
+                        if ver_info.is_deprecated && options.includes(CheckCategory::Maintenance) {
+                            emit_deprecated_finding(
+                                comp,
+                                resolved_ver,
+                                "deps.dev",
+                                ver_info.freshness,
+                                &mut evidence,
+                                &mut raw_findings,
                             );
-                            let msg = if cand.has_compatible_update {
-                                format!(
-                                    "Compatible update candidate for '{}': {} -> {}",
-                                    cand.package,
-                                    cand.resolved,
-                                    cand.latest_matching.as_deref().unwrap_or("")
-                                )
-                            } else {
-                                format!(
-                                    "Newer major version available for '{}': {} -> {}",
-                                    cand.package,
-                                    cand.resolved,
-                                    cand.latest_stable.as_deref().unwrap_or("")
-                                )
-                            };
-                            raw_findings.push((
-                                Finding {
-                                    rule_id: "dependency.outdated".to_string(),
+                        }
+                    }
+
+                    entry.2 += runtime.requests_made - reqs_before;
+                    entry.3 += runtime.cache_hits - hits_before;
+                }
+                MetadataProviderRoute::NativeRegistry(native_reg) => {
+                    let reqs_before = runtime.requests_made;
+                    let hits_before = runtime.cache_hits;
+                    let provider_name = native_reg.as_str().to_string();
+                    let ttl = policy.provider_ttl_secs(native_reg.config_key());
+                    let entry = routed_status.entry(provider_name.clone()).or_insert((
+                        ExecutionStatus::Complete,
+                        None,
+                        0,
+                        0,
+                    ));
+
+                    match registries::fetch_registry_metadata_with_ttl(
+                        &mut runtime,
+                        native_reg,
+                        &comp.package.name,
+                        ttl,
+                    ) {
+                        Ok(meta) => {
+                            coverage.metadata_checked += 1;
+                            if comp.licenses.is_empty()
+                                && let Some(ref lic) = meta.license
+                            {
+                                comp.licenses.push(lic.clone());
+                            }
+                            if meta.deprecated && options.includes(CheckCategory::Maintenance) {
+                                emit_deprecated_finding(
+                                    comp,
+                                    resolved_ver,
+                                    &provider_name,
+                                    meta.freshness,
+                                    &mut evidence,
+                                    &mut raw_findings,
+                                );
+                            }
+                            if options.includes(CheckCategory::Updates) {
+                                let decl_req = declared_reqs
+                                    .get(&(comp.package.ecosystem.clone(), comp.package.name.clone()))
+                                    .map(String::as_str);
+                                let cand = analyze_updates(
+                                    &comp.package.ecosystem,
+                                    &comp.package.name,
+                                    decl_req,
+                                    resolved_ver,
+                                    &meta.versions,
+                                    meta.latest_version.as_deref(),
+                                );
+                                if !cand.comparison_supported {
+                                    coverage.unsupported_components += 1;
+                                }
+                                emit_update_finding_if_needed(
+                                    comp,
+                                    resolved_ver,
+                                    &cand,
+                                    &provider_name,
+                                    meta.freshness,
+                                    &mut evidence,
+                                    &mut raw_findings,
+                                );
+                                updates.push(cand);
+                            }
+                        }
+                        Err((ExecutionStatus::Unsupported | ExecutionStatus::Disabled, _)) => {}
+                        Err((st, msg)) => {
+                            coverage.metadata_unchecked += 1;
+                            if entry.0 == ExecutionStatus::Complete {
+                                entry.0 = st;
+                                entry.1 = Some(msg);
+                            }
+                        }
+                    }
+
+                    entry.2 += runtime.requests_made - reqs_before;
+                    entry.3 += runtime.cache_hits - hits_before;
+                }
+                MetadataProviderRoute::TerraformRegistry {
+                    namespace,
+                    provider_type,
+                } => {
+                    if options.includes(CheckCategory::Updates) {
+                        let reqs_before = runtime.requests_made;
+                        let hits_before = runtime.cache_hits;
+                        let ttl = policy.provider_ttl_secs("terraform-registry");
+                        let entry = routed_status
+                            .entry("terraform-registry".to_string())
+                            .or_insert((ExecutionStatus::Complete, None, 0, 0));
+
+                        match registries::fetch_terraform_provider_versions(
+                            &mut runtime,
+                            &namespace,
+                            &provider_type,
+                            ttl,
+                        ) {
+                            Ok(meta) => {
+                                coverage.metadata_checked += 1;
+                                let decl_req = declared_reqs
+                                    .get(&(comp.package.ecosystem.clone(), comp.package.name.clone()))
+                                    .map(String::as_str);
+                                let cand = analyze_updates(
+                                    &comp.package.ecosystem,
+                                    &comp.package.name,
+                                    decl_req,
+                                    resolved_ver,
+                                    &meta.versions,
+                                    None,
+                                );
+                                emit_update_finding_if_needed(
+                                    comp,
+                                    resolved_ver,
+                                    &cand,
+                                    "terraform-registry",
+                                    meta.freshness,
+                                    &mut evidence,
+                                    &mut raw_findings,
+                                );
+                                updates.push(cand);
+                            }
+                            Err((ExecutionStatus::Unsupported | ExecutionStatus::Disabled, _)) => {}
+                            Err((st, msg)) => {
+                                coverage.metadata_unchecked += 1;
+                                if entry.0 == ExecutionStatus::Complete {
+                                    entry.0 = st;
+                                    entry.1 = Some(msg);
+                                }
+                            }
+                        }
+
+                        entry.2 += runtime.requests_made - reqs_before;
+                        entry.3 += runtime.cache_hits - hits_before;
+                    }
+                }
+                MetadataProviderRoute::OciRegistry {
+                    registry_host,
+                    repository,
+                } => {
+                    if options.includes(CheckCategory::Updates) {
+                        let reqs_before = runtime.requests_made;
+                        let hits_before = runtime.cache_hits;
+                        let ttl = policy.provider_ttl_secs("oci-registry");
+                        let entry = routed_status.entry("oci-registry".to_string()).or_insert((
+                            ExecutionStatus::Complete,
+                            None,
+                            0,
+                            0,
+                        ));
+
+                        match registries::fetch_oci_tags(
+                            &mut runtime,
+                            &registry_host,
+                            &repository,
+                            ttl,
+                        ) {
+                            Ok(meta) => {
+                                coverage.metadata_checked += 1;
+                                let ev = evidence.add(
+                                    EvidenceKind::Remote {
+                                        provider: "oci-registry".to_string(),
+                                        freshness: meta.freshness,
+                                        fetched_at: None,
+                                        reference: None,
+                                    },
+                                    None,
+                                );
+                                observations.push(Observation {
+                                    id: format!("oci.tags.{}", comp.package.name),
                                     category: CheckCategory::Updates,
-                                    severity: Severity::Info,
                                     subject: DiagnosticSubject::Package {
                                         name: comp.package.name.clone(),
                                         version: Some(resolved_ver.clone()),
-                                        purl: comp
-                                            .package
-                                            .purl
-                                            .as_ref()
-                                            .map(|p| p.as_str().to_string()),
+                                        purl: None,
                                         ecosystem: Some(comp.package.ecosystem.clone()),
                                     },
-                                    message: msg,
-                                    details: serde_json::to_value(&cand)
-                                        .unwrap_or(serde_json::Value::Null),
+                                    summary: format!(
+                                        "Observed {} tag(s) for OCI image '{}'",
+                                        meta.tags.len(),
+                                        comp.package.name
+                                    ),
+                                    data: serde_json::json!({
+                                        "registry": meta.registry_host,
+                                        "repository": meta.repository,
+                                        "tag_count": meta.tags.len(),
+                                    }),
                                     evidence: vec![ev],
-                                    explanation: None,
-                                    suppressed: false,
-                                    suppression_reason: None,
-                                    exception_expires: None,
-                                },
-                                RuleAction::Info,
-                            ));
+                                });
+                            }
+                            Err((ExecutionStatus::Unsupported | ExecutionStatus::Disabled, _)) => {}
+                            Err((st, msg)) => {
+                                coverage.metadata_unchecked += 1;
+                                if entry.0 == ExecutionStatus::Complete {
+                                    entry.0 = st;
+                                    entry.1 = Some(msg);
+                                }
+                            }
                         }
-                        updates.push(cand);
-                    }
-                    Err((ExecutionStatus::Unsupported | ExecutionStatus::Disabled, _)) => {}
-                    Err((st, msg)) => {
-                        coverage.metadata_unchecked += 1;
-                        if deps_status == ExecutionStatus::Complete {
-                            deps_status = st;
-                            deps_msg = Some(msg);
-                        }
+
+                        entry.2 += runtime.requests_made - reqs_before;
+                        entry.3 += runtime.cache_hits - hits_before;
                     }
                 }
-            }
-
-            if options.includes(CheckCategory::Maintenance)
-                || options.includes(CheckCategory::Licensing)
-            {
-                if let Ok(ver_info) = deps_dev::fetch_version_metadata(
-                    &mut runtime,
-                    base_url,
-                    &comp.package.ecosystem,
-                    &comp.package.name,
-                    resolved_ver,
-                    ttl,
-                ) {
-                    if comp.licenses.is_empty() && !ver_info.licenses.is_empty() {
-                        comp.licenses = ver_info.licenses.clone();
-                    }
-                    if ver_info.is_deprecated && options.includes(CheckCategory::Maintenance) {
-                        let ev = evidence.add(
-                            EvidenceKind::Remote {
-                                provider: "deps.dev".to_string(),
-                                freshness: ver_info.freshness,
-                                fetched_at: None,
-                                reference: None,
-                            },
-                            None,
-                        );
-                        raw_findings.push((
-                            Finding {
-                                rule_id: "dependency.deprecated".to_string(),
-                                category: CheckCategory::Maintenance,
-                                severity: Severity::Warning,
-                                subject: DiagnosticSubject::Package {
-                                    name: comp.package.name.clone(),
-                                    version: Some(resolved_ver.clone()),
-                                    purl: comp
-                                        .package
-                                        .purl
-                                        .as_ref()
-                                        .map(|p| p.as_str().to_string()),
-                                    ecosystem: Some(comp.package.ecosystem.clone()),
-                                },
-                                message: format!(
-                                    "Dependency '{}@{}' is marked deprecated",
-                                    comp.package.name, resolved_ver
-                                ),
-                                details: serde_json::Value::Null,
-                                evidence: vec![ev],
-                                explanation: None,
-                                suppressed: false,
-                                suppression_reason: None,
-                                exception_expires: None,
-                            },
-                            RuleAction::Warning,
-                        ));
+                MetadataProviderRoute::Unsupported => {
+                    if options.includes(CheckCategory::Updates) {
+                        coverage.unsupported_components += 1;
                     }
                 }
             }
         }
 
-        providers.insert(
-            "deps.dev".to_string(),
-            ProviderStatus {
-                status: deps_status,
-                message: deps_msg,
-                freshness: None,
-                requests_made: runtime.requests_made - reqs_before,
-                cache_hits: runtime.cache_hits - hits_before,
-            },
-        );
+        for (provider_name, (status, message, requests_made, cache_hits)) in routed_status {
+            providers.insert(
+                provider_name,
+                ProviderStatus {
+                    status,
+                    message,
+                    freshness: None,
+                    requests_made,
+                    cache_hits,
+                },
+            );
+        }
     }
 
     // 7c. SPDX license policy evaluation across inventory components
@@ -1036,21 +1232,43 @@ pub fn inspect_project_health(
         );
     }
 
-    // 7e. Git Forge metadata & commit-specific CI (with dirty-worktree guard)
+    // 7e. Git Forge metadata & commit-specific CI (with dirty-worktree guard and trusted-host token binding)
+    let mut trusted_forge_hosts: BTreeMap<ForgeKind, Vec<String>> = BTreeMap::new();
+    for (name, kind) in [
+        ("github", ForgeKind::GitHub),
+        ("gitlab", ForgeKind::GitLab),
+        ("forgejo", ForgeKind::Forgejo),
+    ] {
+        if let Some(cfg) = global_config.providers.get(name) {
+            let mut hosts = cfg.trusted_hosts.clone();
+            if let Some(ref base) = cfg.base_url
+                && let Ok(parsed) = url::Url::parse(base)
+                && let Some(h) = parsed.host_str()
+            {
+                hosts.push(h.to_string());
+            }
+            if !hosts.is_empty() {
+                trusted_forge_hosts.insert(kind, hosts);
+            }
+        }
+    }
+
     if let Some(ref remote) = remote_url
-        && let Some(repo_ref) = ForgeRepoRef::parse_remote_url(remote)
+        && let Some(repo_ref) =
+            ForgeRepoRef::parse_remote_url_with_trusted_hosts(remote, &trusted_forge_hosts)
         && policy.provider_enabled(repo_ref.kind.as_str())
         && (options.includes(CheckCategory::Ci) || options.includes(CheckCategory::Maintenance))
     {
         let forge_name = repo_ref.kind.as_str();
         let reqs_before = runtime.requests_made;
         let hits_before = runtime.cache_hits;
-        let base_url = global_config
-            .providers
-            .get(forge_name)
-            .and_then(|p| p.base_url.as_deref());
+        let provider_cfg = global_config.providers.get(forge_name);
+        let base_url = provider_cfg.and_then(|p| p.base_url.as_deref());
+        let trusted_hosts = provider_cfg
+            .map(|p| p.trusted_hosts.as_slice())
+            .unwrap_or(&[]);
         let ttl = policy.provider_ttl_secs(forge_name);
-        let token = forge::env_token_for_forge(repo_ref.kind);
+        let token = forge::env_token_for_host(repo_ref.kind, &repo_ref.host, base_url, trusted_hosts);
         let mut forge_status = ExecutionStatus::Complete;
         let mut forge_msg: Option<String> = None;
 
@@ -1315,6 +1533,9 @@ fn emit_advisory_finding(
                 "severity": adv.severity,
                 "fixed_versions": adv.fixed_versions,
                 "references": adv.references,
+                "known_exploited": adv.known_exploited,
+                "epss_score": adv.epss_score,
+                "epss_percentile": adv.epss_percentile,
             }),
             evidence: vec![ev],
             explanation: fix_hint,
@@ -1324,4 +1545,218 @@ fn emit_advisory_finding(
         },
         RuleAction::Warning,
     ));
+}
+
+fn emit_update_finding_if_needed(
+    comp: &ResolvedComponent,
+    resolved_ver: &str,
+    cand: &UpdateCandidate,
+    provider_name: &str,
+    freshness: crate::inspection::evidence::Freshness,
+    evidence: &mut EvidenceStore,
+    raw_findings: &mut Vec<(Finding, RuleAction)>,
+) {
+    if !cand.has_compatible_update && !cand.has_major_update {
+        return;
+    }
+    let ev = evidence.add(
+        EvidenceKind::Remote {
+            provider: provider_name.to_string(),
+            freshness,
+            fetched_at: None,
+            reference: None,
+        },
+        None,
+    );
+    let msg = if cand.has_compatible_update {
+        format!(
+            "Compatible update candidate for '{}': {} -> {}",
+            cand.package,
+            cand.resolved,
+            cand.latest_matching.as_deref().unwrap_or("")
+        )
+    } else {
+        format!(
+            "Newer major version available for '{}': {} -> {}",
+            cand.package,
+            cand.resolved,
+            cand.latest_stable.as_deref().unwrap_or("")
+        )
+    };
+    raw_findings.push((
+        Finding {
+            rule_id: "dependency.outdated".to_string(),
+            category: CheckCategory::Updates,
+            severity: Severity::Info,
+            subject: DiagnosticSubject::Package {
+                name: comp.package.name.clone(),
+                version: Some(resolved_ver.to_string()),
+                purl: comp.package.purl.as_ref().map(|p| p.as_str().to_string()),
+                ecosystem: Some(comp.package.ecosystem.clone()),
+            },
+            message: msg,
+            details: serde_json::to_value(cand).unwrap_or(serde_json::Value::Null),
+            evidence: vec![ev],
+            explanation: None,
+            suppressed: false,
+            suppression_reason: None,
+            exception_expires: None,
+        },
+        RuleAction::Info,
+    ));
+}
+
+fn emit_deprecated_finding(
+    comp: &ResolvedComponent,
+    resolved_ver: &str,
+    provider_name: &str,
+    freshness: crate::inspection::evidence::Freshness,
+    evidence: &mut EvidenceStore,
+    raw_findings: &mut Vec<(Finding, RuleAction)>,
+) {
+    let ev = evidence.add(
+        EvidenceKind::Remote {
+            provider: provider_name.to_string(),
+            freshness,
+            fetched_at: None,
+            reference: None,
+        },
+        None,
+    );
+    raw_findings.push((
+        Finding {
+            rule_id: "dependency.deprecated".to_string(),
+            category: CheckCategory::Maintenance,
+            severity: Severity::Warning,
+            subject: DiagnosticSubject::Package {
+                name: comp.package.name.clone(),
+                version: Some(resolved_ver.to_string()),
+                purl: comp.package.purl.as_ref().map(|p| p.as_str().to_string()),
+                ecosystem: Some(comp.package.ecosystem.clone()),
+            },
+            message: format!(
+                "Dependency '{}@{}' is marked deprecated",
+                comp.package.name, resolved_ver
+            ),
+            details: serde_json::Value::Null,
+            evidence: vec![ev],
+            explanation: None,
+            suppressed: false,
+            suppression_reason: None,
+            exception_expires: None,
+        },
+        RuleAction::Warning,
+    ));
+}
+
+/// Enriches discovered CVE advisories with CISA KEV exploitation status and FIRST EPSS scores.
+/// Only runs when at least one CVE was discovered, keeping exploitation signals strictly separate
+/// from advisory severity.
+fn enrich_advisories_kev_epss(
+    runtime: &mut ProviderRuntime<'_>,
+    policy: &PolicyEngine,
+    advisories: &mut BTreeMap<String, Vec<NormalizedAdvisory>>,
+    providers: &mut BTreeMap<String, ProviderStatus>,
+) {
+    let mut all_cves: Vec<String> = Vec::new();
+    for adv_list in advisories.values() {
+        for adv in adv_list {
+            for cve in adv.cve_ids() {
+                if !all_cves.contains(&cve) {
+                    all_cves.push(cve);
+                }
+            }
+        }
+    }
+    if all_cves.is_empty() {
+        return;
+    }
+
+    if policy.provider_enabled("cisa-kev") {
+        let reqs_before = runtime.requests_made;
+        let hits_before = runtime.cache_hits;
+        match security_enrichment::fetch_cisa_kev(runtime) {
+            Ok(catalog) => {
+                for adv_list in advisories.values_mut() {
+                    for adv in adv_list.iter_mut() {
+                        let cves = adv.cve_ids();
+                        if !cves.is_empty() {
+                            let exploited = cves.iter().any(|c| catalog.is_known_exploited(c));
+                            adv.known_exploited = Some(exploited);
+                        }
+                    }
+                }
+                providers.insert(
+                    "cisa-kev".to_string(),
+                    ProviderStatus {
+                        status: ExecutionStatus::Complete,
+                        message: None,
+                        freshness: None,
+                        requests_made: runtime.requests_made - reqs_before,
+                        cache_hits: runtime.cache_hits - hits_before,
+                    },
+                );
+            }
+            Err((st, msg)) => {
+                providers.insert(
+                    "cisa-kev".to_string(),
+                    ProviderStatus {
+                        status: st,
+                        message: Some(msg),
+                        freshness: None,
+                        requests_made: runtime.requests_made - reqs_before,
+                        cache_hits: runtime.cache_hits - hits_before,
+                    },
+                );
+            }
+        }
+    }
+
+    if policy.provider_enabled("first-epss") {
+        let reqs_before = runtime.requests_made;
+        let hits_before = runtime.cache_hits;
+        match security_enrichment::fetch_epss_scores(runtime, &all_cves) {
+            Ok(scores) => {
+                for adv_list in advisories.values_mut() {
+                    for adv in adv_list.iter_mut() {
+                        let best = adv
+                            .cve_ids()
+                            .into_iter()
+                            .filter_map(|c| scores.get(&c))
+                            .max_by(|a, b| {
+                                a.epss
+                                    .partial_cmp(&b.epss)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            });
+                        if let Some(score) = best {
+                            adv.epss_score = Some(score.epss);
+                            adv.epss_percentile = Some(score.percentile);
+                        }
+                    }
+                }
+                providers.insert(
+                    "first-epss".to_string(),
+                    ProviderStatus {
+                        status: ExecutionStatus::Complete,
+                        message: None,
+                        freshness: None,
+                        requests_made: runtime.requests_made - reqs_before,
+                        cache_hits: runtime.cache_hits - hits_before,
+                    },
+                );
+            }
+            Err((st, msg)) => {
+                providers.insert(
+                    "first-epss".to_string(),
+                    ProviderStatus {
+                        status: st,
+                        message: Some(msg),
+                        freshness: None,
+                        requests_made: runtime.requests_made - reqs_before,
+                        cache_hits: runtime.cache_hits - hits_before,
+                    },
+                );
+            }
+        }
+    }
 }

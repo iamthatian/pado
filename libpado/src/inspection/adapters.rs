@@ -5,6 +5,7 @@
 //! - Repository-defined `.pado.toml` checks NEVER run unless `allow_repo_checks = true`.
 //! - All subprocess invocations have bounded output size and timeout handling.
 
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -12,14 +13,38 @@ use std::time::{Duration, Instant};
 use crate::inspection::context::ProjectContext;
 use crate::inspection::evidence::{EvidenceKind, EvidenceStore, Freshness};
 use crate::inspection::inventory::{DependencyInventory, sbom};
-use crate::inspection::model::{CheckCategory, DiagnosticSubject, Finding, Observation, Severity};
+use crate::inspection::model::{
+    CheckCategory, DiagnosticSubject, Finding, NetworkMode, Observation, Severity,
+};
 use crate::inspection::policy::{CustomCheckAdapter, CustomCheckConfig};
 use crate::inspection::providers::osv::{AdvisorySeverity, NormalizedAdvisory};
 
 const MAX_TOOL_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
-/// Runs a subprocess with a wall-clock timeout and bounded stdout/stderr capture.
-fn run_bounded_command(
+/// Drains a reader into a Vec capped at `limit` bytes, discarding excess output so
+/// the child process never deadlocks on a full OS pipe buffer while bounding memory.
+fn drain_bounded<R: Read>(mut reader: R, limit: usize) -> Vec<u8> {
+    let mut collected = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if collected.len() < limit {
+                    let remaining = limit - collected.len();
+                    let take = n.min(remaining);
+                    collected.extend_from_slice(&buf[..take]);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    collected
+}
+
+/// Runs a subprocess with a wall-clock timeout and concurrent, memory-bounded stdout/stderr capture.
+pub(crate) fn run_bounded_command(
     program: &str,
     args: &[String],
     cwd: &Path,
@@ -34,40 +59,47 @@ fn run_bounded_command(
         .spawn()
         .map_err(|e| format!("failed to launch '{program}': {e}"))?;
 
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let stdout_handle = std::thread::spawn(move || {
+        stdout_pipe
+            .map(|p| drain_bounded(p, MAX_TOOL_OUTPUT_BYTES))
+            .unwrap_or_default()
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        stderr_pipe
+            .map(|p| drain_bounded(p, MAX_TOOL_OUTPUT_BYTES))
+            .unwrap_or_default()
+    });
+
     let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
-    loop {
+    let exit_code = loop {
         match child.try_wait() {
-            Ok(Some(_status)) => {
-                let out = child
-                    .wait_with_output()
-                    .map_err(|e| format!("failed reading output of '{program}': {e}"))?;
-                let stdout = truncate_utf8(&out.stdout, MAX_TOOL_OUTPUT_BYTES);
-                let stderr = truncate_utf8(&out.stderr, MAX_TOOL_OUTPUT_BYTES);
-                return Ok((out.status.code().unwrap_or(1), stdout, stderr));
-            }
+            Ok(Some(status)) => break Ok(status.code().unwrap_or(1)),
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("'{program}' timed out after {timeout_secs}s"));
+                    break Err(format!("'{program}' timed out after {timeout_secs}s"));
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(20));
             }
             Err(e) => {
                 let _ = child.kill();
-                return Err(format!("error waiting for '{program}': {e}"));
+                let _ = child.wait();
+                break Err(format!("error waiting for '{program}': {e}"));
             }
         }
-    }
-}
-
-fn truncate_utf8(bytes: &[u8], limit: usize) -> String {
-    let slice = if bytes.len() > limit {
-        &bytes[..limit]
-    } else {
-        bytes
     };
-    String::from_utf8_lossy(slice).into_owned()
+
+    let stdout_bytes = stdout_handle.join().unwrap_or_default();
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+
+    let code = exit_code?;
+    let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    Ok((code, stdout, stderr))
 }
 
 /// Runs `syft` to generate a CycloneDX JSON SBOM and imports it into a [`DependencyInventory`].
@@ -96,17 +128,27 @@ pub fn extract_with_syft(
 }
 
 /// Runs `osv-scanner --format json` and normalizes findings into [`NormalizedAdvisory`] records.
+///
+/// Propagates `network_mode` so offline/local runs pass `--offline` and never bypass Pado's
+/// network policy.
 pub fn scan_with_osv_scanner(
     project: &ProjectContext,
     evidence: &mut EvidenceStore,
     timeout_secs: u64,
+    network_mode: NetworkMode,
 ) -> Result<Vec<(String, NormalizedAdvisory)>, String> {
-    let args = vec![
+    if network_mode.is_dry_run() {
+        return Err("dry-run: osv-scanner execution skipped".to_string());
+    }
+    let mut args = vec![
         "scan".to_string(),
         "--format".to_string(),
         "json".to_string(),
-        project.root.to_string_lossy().into_owned(),
     ];
+    if !network_mode.allows_network() {
+        args.push("--offline".to_string());
+    }
+    args.push(project.root.to_string_lossy().into_owned());
     let (code, stdout, stderr) =
         run_bounded_command("osv-scanner", &args, &project.root, timeout_secs)?;
     // osv-scanner exits 0 (no vulns) or 1 (vulns found); >1 indicates error
@@ -171,6 +213,9 @@ pub fn scan_with_osv_scanner(
                                     withdrawn: None,
                                     references: Vec::new(),
                                     freshness: Freshness::Live,
+                                    known_exploited: None,
+                                    epss_score: None,
+                                    epss_percentile: None,
                                 },
                             ));
                         }

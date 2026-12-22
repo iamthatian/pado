@@ -6,8 +6,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
+use crate::inspection::adapters::run_bounded_command;
 use crate::inspection::context::{EcosystemId, ProjectContext};
 use crate::inspection::evidence::{EvidenceId, EvidenceKind, EvidenceStore};
 use crate::inspection::versioning::satisfies_requirement;
@@ -387,8 +387,10 @@ pub fn extract_toolchain_requirements(
     entries
 }
 
-/// Probes host executables for each declared toolchain (ONLY call when explicitly permitted).
+/// Probes host executables for each declared toolchain using bounded subprocess execution
+/// (ONLY call when explicitly permitted).
 pub fn probe_toolchains(entries: &mut [ToolchainEntry], project_root: &std::path::Path) {
+    const PROBE_TIMEOUT_SECS: u64 = 5;
     for entry in entries.iter_mut() {
         let (bin, args): (&str, &[&str]) = match entry.tool.as_str() {
             "rust" => ("rustc", &["--version"]),
@@ -401,14 +403,10 @@ pub fn probe_toolchains(entries: &mut [ToolchainEntry], project_root: &std::path
             other => (other, &["--version"]),
         };
 
-        let output = Command::new(bin).args(args).current_dir(project_root).output();
-        match output {
-            Ok(out) if out.status.success() => {
-                let text = format!(
-                    "{} {}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
+        let owned_args: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+        match run_bounded_command(bin, &owned_args, project_root, PROBE_TIMEOUT_SECS) {
+            Ok((0, stdout, stderr)) => {
+                let text = format!("{stdout} {stderr}");
                 if let Some(ver) = extract_version_token(&text) {
                     entry.status = evaluate_toolchain_compat(&entry.tool, &entry.required, &ver);
                     entry.selected = Some(ver);
@@ -416,10 +414,7 @@ pub fn probe_toolchains(entries: &mut [ToolchainEntry], project_root: &std::path
                     entry.status = ToolchainStatus::Unknown;
                 }
             }
-            Ok(_) => {
-                entry.status = ToolchainStatus::Missing;
-            }
-            Err(_) => {
+            Ok(_) | Err(_) => {
                 entry.status = ToolchainStatus::Missing;
             }
         }
