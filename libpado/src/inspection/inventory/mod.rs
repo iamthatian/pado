@@ -1,19 +1,27 @@
 //! Canonical dependency inventory, PURL normalization, graph queries, and native extractors.
 
+pub mod ansible;
+pub mod bazel;
 pub mod cargo;
 pub mod ci;
+pub mod conda;
 pub mod containers;
 pub mod custom;
+pub mod devbox;
 pub mod git_deps;
+pub mod gitlab_ci;
 pub mod go;
 pub mod infra;
 pub mod javascript;
 pub mod jvm_dotnet;
+pub mod k8s;
 pub mod native;
+pub mod paket;
 pub mod python;
 pub mod sbom;
 pub mod scripting;
 pub mod swift;
+pub mod zig;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -606,6 +614,16 @@ pub fn builtin_extractors() -> Vec<Box<dyn InventoryExtractor>> {
         Box::new(infra::HelmExtractor),
         Box::new(infra::NixExtractor),
         Box::new(infra::HomebrewExtractor),
+        Box::new(conda::CondaExtractor),
+        Box::new(conda::PixiExtractor),
+        Box::new(bazel::BazelExtractor),
+        Box::new(zig::ZigExtractor),
+        Box::new(paket::PaketExtractor),
+        Box::new(k8s::KubernetesExtractor),
+        Box::new(k8s::KustomizeExtractor),
+        Box::new(gitlab_ci::GitLabCiExtractor),
+        Box::new(ansible::AnsibleGalaxyExtractor),
+        Box::new(devbox::DevboxExtractor),
     ]
 }
 
