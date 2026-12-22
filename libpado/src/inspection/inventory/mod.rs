@@ -3,10 +3,13 @@
 pub mod cargo;
 pub mod ci;
 pub mod containers;
+pub mod custom;
 pub mod git_deps;
 pub mod go;
+pub mod infra;
 pub mod javascript;
 pub mod jvm_dotnet;
+pub mod native;
 pub mod python;
 pub mod sbom;
 pub mod scripting;
@@ -585,6 +588,14 @@ pub fn builtin_extractors() -> Vec<Box<dyn InventoryExtractor>> {
         Box::new(containers::ContainerExtractor),
         Box::new(ci::CiActionsExtractor),
         Box::new(git_deps::GitModulesExtractor),
+        Box::new(native::VcpkgExtractor),
+        Box::new(native::ConanExtractor),
+        Box::new(native::CMakeExtractor),
+        Box::new(native::MesonExtractor),
+        Box::new(infra::TerraformExtractor),
+        Box::new(infra::HelmExtractor),
+        Box::new(infra::NixExtractor),
+        Box::new(infra::HomebrewExtractor),
     ]
 }
 
