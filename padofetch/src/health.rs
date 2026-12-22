@@ -1,7 +1,7 @@
 //! Structured project health inspection.
 
 use anyhow::{Context, Result};
-use libpado::{ProjectType, RootEntries, detect_project_types_from_entries};
+use libpado::{DetectorRegistry, RootEntries};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -55,7 +55,7 @@ pub fn check_health(root: &Path) -> Result<HealthReport> {
 
 /// Produces a structured [`HealthReport`] from a pre-scanned [`RootEntries`] snapshot.
 pub fn check_health_with_entries(root: &Path, entries: &RootEntries) -> HealthReport {
-    let project_types = detect_project_types_from_entries(root, entries);
+    let det = DetectorRegistry::builtin().detect_from_entries(root, entries);
     let name = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -100,55 +100,63 @@ pub fn check_health_with_entries(root: &Path, entries: &RootEntries) -> HealthRe
         });
     }
 
-    for project_type in &project_types {
-        match project_type {
-            ProjectType::Rust => {
-                if entries.contains("Cargo.lock") {
-                    checks.push(HealthCheck {
-                        status: HealthStatus::Ok,
-                        message: "Cargo.lock present".to_string(),
-                    });
-                }
-                if entries.contains("target") {
-                    checks.push(HealthCheck {
-                        status: HealthStatus::Ok,
-                        message: "target directory exists".to_string(),
-                    });
-                }
-            }
-            ProjectType::Node => {
-                if entries.contains("node_modules") {
-                    checks.push(HealthCheck {
-                        status: HealthStatus::Ok,
-                        message: "node_modules present".to_string(),
-                    });
-                } else {
-                    checks.push(HealthCheck {
-                        status: HealthStatus::Warning,
-                        message: "node_modules missing (run npm install?)".to_string(),
-                    });
-                }
-                if entries.contains("package-lock.json") || entries.contains("yarn.lock") {
-                    checks.push(HealthCheck {
-                        status: HealthStatus::Ok,
-                        message: "Lock file present".to_string(),
-                    });
-                }
-            }
-            ProjectType::Python => {
-                if entries.contains(".venv") || entries.contains("venv") {
-                    checks.push(HealthCheck {
-                        status: HealthStatus::Ok,
-                        message: "Virtual environment found".to_string(),
-                    });
-                } else {
-                    checks.push(HealthCheck {
-                        status: HealthStatus::Warning,
-                        message: "No virtual environment detected".to_string(),
-                    });
-                }
-            }
-            _ => {}
+    if det.has_ecosystem("cargo") {
+        if entries.contains("Cargo.lock") {
+            checks.push(HealthCheck {
+                status: HealthStatus::Ok,
+                message: "Cargo.lock present".to_string(),
+            });
+        }
+        if entries.contains("target") {
+            checks.push(HealthCheck {
+                status: HealthStatus::Ok,
+                message: "target directory exists".to_string(),
+            });
+        }
+    }
+
+    if det.has_ecosystem("node") {
+        if entries.contains("node_modules") {
+            checks.push(HealthCheck {
+                status: HealthStatus::Ok,
+                message: "node_modules present".to_string(),
+            });
+        } else {
+            checks.push(HealthCheck {
+                status: HealthStatus::Warning,
+                message: "node_modules missing (run npm install?)".to_string(),
+            });
+        }
+        if entries.contains("package-lock.json")
+            || entries.contains("yarn.lock")
+            || entries.contains("pnpm-lock.yaml")
+            || entries.contains("bun.lock")
+            || entries.contains("bun.lockb")
+        {
+            checks.push(HealthCheck {
+                status: HealthStatus::Ok,
+                message: "Lock file present".to_string(),
+            });
+        }
+    }
+
+    if det.has_ecosystem("python")
+        || det.has_ecosystem("uv")
+        || det.has_ecosystem("poetry")
+        || det.has_ecosystem("pdm")
+        || det.has_ecosystem("hatch")
+        || det.has_ecosystem("pipenv")
+    {
+        if entries.contains(".venv") || entries.contains("venv") {
+            checks.push(HealthCheck {
+                status: HealthStatus::Ok,
+                message: "Virtual environment found".to_string(),
+            });
+        } else {
+            checks.push(HealthCheck {
+                status: HealthStatus::Warning,
+                message: "No virtual environment detected".to_string(),
+            });
         }
     }
 
@@ -179,10 +187,7 @@ pub fn check_health_with_entries(root: &Path, entries: &RootEntries) -> HealthRe
     HealthReport {
         root: root.to_path_buf(),
         name,
-        project_types: project_types
-            .iter()
-            .map(|t| t.as_str().to_string())
-            .collect(),
+        project_types: det.all_ids().into_iter().map(str::to_string).collect(),
         checks,
     }
 }
