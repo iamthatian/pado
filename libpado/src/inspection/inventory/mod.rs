@@ -1,10 +1,15 @@
 //! Canonical dependency inventory, PURL normalization, graph queries, and native extractors.
 
 pub mod cargo;
+pub mod ci;
+pub mod containers;
+pub mod git_deps;
 pub mod go;
 pub mod javascript;
+pub mod jvm_dotnet;
 pub mod python;
 pub mod sbom;
+pub mod scripting;
 pub mod swift;
 
 use serde::{Deserialize, Serialize};
@@ -123,9 +128,87 @@ impl PackageSource {
     }
 }
 
+/// High-level category of a software component tracked in a [`DependencyInventory`].
+///
+/// Allows Pado to model container images, CI actions, Git submodules, toolchains,
+/// system packages, and infrastructure dependencies as first-class components
+/// alongside conventional language packages.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ComponentKind {
+    #[default]
+    Package,
+    ContainerImage,
+    GitRepository,
+    CiAction,
+    Toolchain,
+    SystemPackage,
+    InfrastructureProvider,
+    InfrastructureModule,
+    HelmChart,
+    ExternalArtifact,
+    Custom(String),
+}
+
+impl ComponentKind {
+    pub fn as_str(&self) -> &str {
+        match self {
+            ComponentKind::Package => "package",
+            ComponentKind::ContainerImage => "container-image",
+            ComponentKind::GitRepository => "git-repository",
+            ComponentKind::CiAction => "ci-action",
+            ComponentKind::Toolchain => "toolchain",
+            ComponentKind::SystemPackage => "system-package",
+            ComponentKind::InfrastructureProvider => "infrastructure-provider",
+            ComponentKind::InfrastructureModule => "infrastructure-module",
+            ComponentKind::HelmChart => "helm-chart",
+            ComponentKind::ExternalArtifact => "external-artifact",
+            ComponentKind::Custom(s) => s.as_str(),
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "package" | "pkg" | "library" => Self::Package,
+            "container-image" | "container" | "image" | "docker" | "oci" => Self::ContainerImage,
+            "git-repository" | "git" | "submodule" | "repo" => Self::GitRepository,
+            "ci-action" | "ci" | "action" | "workflow" => Self::CiAction,
+            "toolchain" | "tool" => Self::Toolchain,
+            "system-package" | "system" | "os" => Self::SystemPackage,
+            "infrastructure-provider" | "infra-provider" => Self::InfrastructureProvider,
+            "infrastructure-module" | "infra-module" => Self::InfrastructureModule,
+            "helm-chart" | "helm" | "chart" => Self::HelmChart,
+            "external-artifact" | "artifact" => Self::ExternalArtifact,
+            other => Self::Custom(other.to_string()),
+        }
+    }
+}
+
+impl fmt::Display for ComponentKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Capabilities supported by an ecosystem or extractor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EcosystemCapabilities {
+    pub recognition: bool,
+    pub declarations: bool,
+    pub resolved_inventory: bool,
+    pub dependency_graph: bool,
+    pub version_comparison: bool,
+    pub update_candidates: bool,
+    pub advisories: bool,
+    pub licensing: bool,
+    pub lifecycle: bool,
+}
+
 /// Normalized identity of a package independent of graph position.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PackageIdentity {
+    #[serde(default)]
+    pub kind: ComponentKind,
     pub ecosystem: EcosystemId,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,6 +228,33 @@ impl PackageIdentity {
         let name = name.into();
         let purl = Some(PackageUrl::build(&ecosystem, &name, version.as_deref()));
         Self {
+            kind: ComponentKind::Package,
+            ecosystem,
+            name,
+            version,
+            purl,
+            source,
+        }
+    }
+
+    /// Constructs a component identity of an explicit [`ComponentKind`].
+    ///
+    /// Only emits a `pkg:` PURL automatically for conventional packages.
+    pub fn with_kind(
+        kind: ComponentKind,
+        ecosystem: EcosystemId,
+        name: impl Into<String>,
+        version: Option<String>,
+        source: PackageSource,
+    ) -> Self {
+        let name = name.into();
+        let purl = if kind == ComponentKind::Package {
+            Some(PackageUrl::build(&ecosystem, &name, version.as_deref()))
+        } else {
+            None
+        };
+        Self {
+            kind,
             ecosystem,
             name,
             version,
@@ -282,6 +392,21 @@ impl DependencyInventory {
         self.components.iter().filter(|c| c.direct).collect()
     }
 
+    pub fn components_of_kind(&self, kind: &ComponentKind) -> Vec<&ResolvedComponent> {
+        self.components
+            .iter()
+            .filter(|c| &c.package.kind == kind)
+            .collect()
+    }
+
+    pub fn component_kind_counts(&self) -> BTreeMap<String, usize> {
+        let mut counts = BTreeMap::new();
+        for c in &self.components {
+            *counts.entry(c.package.kind.to_string()).or_insert(0) += 1;
+        }
+        counts
+    }
+
     pub fn transitive_components(&self) -> Vec<&ResolvedComponent> {
         self.components
             .iter()
@@ -369,6 +494,8 @@ impl DependencyInventory {
 
     /// Merges another inventory into `self`, preserving distinct component IDs and updating completeness.
     pub fn merge(&mut self, other: DependencyInventory) {
+        let self_was_empty = self.components.is_empty() && self.declarations.is_empty();
+        let other_completeness = other.completeness;
         for eco in other.ecosystems {
             if !self.ecosystems.contains(&eco) {
                 self.ecosystems.push(eco);
@@ -379,13 +506,13 @@ impl DependencyInventory {
         self.edges.extend(other.edges);
         self.diagnostics.extend(other.diagnostics);
 
-        self.completeness = match (self.completeness, other.completeness) {
-            (a, b) if a == b => a,
-            (InventoryCompleteness::Partial, other) if self.components.is_empty() && self.declarations.is_empty() => other,
-            (InventoryCompleteness::Resolved, InventoryCompleteness::Resolved) => {
-                InventoryCompleteness::Resolved
+        self.completeness = if self_was_empty {
+            other_completeness
+        } else {
+            match (self.completeness, other_completeness) {
+                (a, b) if a == b => a,
+                _ => InventoryCompleteness::Partial,
             }
-            _ => InventoryCompleteness::Partial,
         };
     }
 }
@@ -410,6 +537,27 @@ pub struct ExtractorDescriptor {
 pub trait InventoryExtractor {
     fn descriptor(&self) -> ExtractorDescriptor;
     fn supports(&self, project: &ProjectContext) -> SupportLevel;
+    fn capabilities(&self) -> EcosystemCapabilities {
+        let desc = self.descriptor();
+        let first_eco = desc.ecosystems.first().map(|e| EcosystemId::new(e));
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: true,
+            resolved_inventory: true,
+            dependency_graph: false,
+            version_comparison: true,
+            update_candidates: first_eco
+                .as_ref()
+                .is_some_and(|e| e.deps_dev_system().is_some()),
+            advisories: first_eco
+                .as_ref()
+                .is_some_and(|e| e.osv_ecosystem().is_some()),
+            licensing: first_eco
+                .as_ref()
+                .is_some_and(|e| e.deps_dev_system().is_some()),
+            lifecycle: false,
+        }
+    }
     fn extract(
         &self,
         project: &ProjectContext,
@@ -417,18 +565,35 @@ pub trait InventoryExtractor {
     ) -> Result<DependencyInventory, String>;
 }
 
-/// Runs all matching built-in native extractors for `project` and merges their inventories.
-pub fn extract_project_inventory(
-    project: &ProjectContext,
-    evidence: &mut EvidenceStore,
-) -> DependencyInventory {
-    let extractors: Vec<Box<dyn InventoryExtractor>> = vec![
+/// Returns the authoritative list of all built-in inventory extractors.
+pub fn builtin_extractors() -> Vec<Box<dyn InventoryExtractor>> {
+    vec![
         Box::new(cargo::CargoExtractor),
         Box::new(javascript::JavaScriptExtractor),
         Box::new(python::PythonExtractor),
         Box::new(go::GoExtractor),
         Box::new(swift::SwiftExtractor),
-    ];
+        Box::new(jvm_dotnet::NuGetExtractor),
+        Box::new(jvm_dotnet::MavenExtractor),
+        Box::new(jvm_dotnet::GradleExtractor),
+        Box::new(scripting::RubyExtractor),
+        Box::new(scripting::PhpExtractor),
+        Box::new(scripting::DartExtractor),
+        Box::new(scripting::BeamExtractor),
+        Box::new(scripting::CocoaPodsExtractor),
+        Box::new(scripting::DenoExtractor),
+        Box::new(containers::ContainerExtractor),
+        Box::new(ci::CiActionsExtractor),
+        Box::new(git_deps::GitModulesExtractor),
+    ]
+}
+
+/// Runs all matching built-in native extractors for `project` and merges their inventories.
+pub fn extract_project_inventory(
+    project: &ProjectContext,
+    evidence: &mut EvidenceStore,
+) -> DependencyInventory {
+    let extractors = builtin_extractors();
 
     let mut combined = DependencyInventory::default();
     let mut matched_any = false;
