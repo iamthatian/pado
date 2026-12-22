@@ -4,6 +4,8 @@ pub mod deps_dev;
 pub mod endoflife;
 pub mod forge;
 pub mod osv;
+pub mod registries;
+pub mod security_enrichment;
 
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
