@@ -4,9 +4,9 @@
 use anyhow::{Context, Result, bail};
 use clap::ValueEnum;
 use libpado::inspection::{
-    CheckCategory, ExitCodePolicy, HttpTransport, InMemoryCache, InspectionOptions,
+    CheckCategory, ComponentKind, ExitCodePolicy, HttpTransport, InMemoryCache, InspectionOptions,
     IntelligenceCache, NetworkMode, NoopTransport, Severity, SqliteCache, UreqTransport,
-    inspect_portfolio, inspect_project_health, inventory::sbom,
+    builtin_extractors, inspect_portfolio, inspect_project_health, inventory::sbom,
 };
 use libpado::{ProjectFilter, ProjectStore, SortOrder};
 use std::path::PathBuf;
@@ -71,6 +71,7 @@ pub struct DepsCliArgs {
     pub json: bool,
     pub from_sbom: Option<PathBuf>,
     pub extractor: Option<String>,
+    pub kind: Option<String>,
     pub workspace: bool,
     pub all: bool,
     pub name: Option<String>,
@@ -325,11 +326,17 @@ pub fn run_deps(args: DepsCliArgs) -> Result<()> {
         let needle = args.name.as_deref().map(|s| s.to_ascii_lowercase());
 
         let mut matches = Vec::new();
+        let kind_filter = args.kind.as_deref().map(ComponentKind::parse);
         for detail in &portfolio.details {
             let comps: Vec<_> = detail
                 .inventory
                 .components
                 .iter()
+                .filter(|c| {
+                    kind_filter
+                        .as_ref()
+                        .is_none_or(|k| &c.package.kind == k)
+                })
                 .filter(|c| {
                     needle
                         .as_deref()
@@ -339,7 +346,7 @@ pub fn run_deps(args: DepsCliArgs) -> Result<()> {
                 .filter(|c| !args.transitive || !c.direct)
                 .cloned()
                 .collect();
-            if needle.is_none() || !comps.is_empty() {
+            if (needle.is_none() && kind_filter.is_none()) || !comps.is_empty() {
                 matches.push(serde_json::json!({
                     "project": detail.report.project.name,
                     "root": detail.report.project.root,
@@ -386,6 +393,7 @@ pub fn run_deps(args: DepsCliArgs) -> Result<()> {
         return Ok(());
     }
 
+    let kind_filter = args.kind.as_deref().map(ComponentKind::parse);
     match fmt {
         DepsFormat::Cyclonedx => {
             let doc = sbom::export_cyclonedx(&out.report.project.name, &out.inventory);
@@ -396,7 +404,14 @@ pub fn run_deps(args: DepsCliArgs) -> Result<()> {
             write_json(&doc)?;
         }
         DepsFormat::Json => {
-            write_json(&out.inventory)?;
+            if let Some(ref k) = kind_filter {
+                let mut filtered = out.inventory.clone();
+                filtered.components.retain(|c| &c.package.kind == k);
+                filtered.declarations.retain(|d| &d.package.kind == k);
+                write_json(&filtered)?;
+            } else {
+                write_json(&out.inventory)?;
+            }
         }
         DepsFormat::Text => {
             let needle = args.name.as_deref().map(|s| s.to_ascii_lowercase());
@@ -413,6 +428,11 @@ pub fn run_deps(args: DepsCliArgs) -> Result<()> {
                 }
             } else {
                 for comp in &out.inventory.components {
+                    if let Some(ref k) = kind_filter
+                        && &comp.package.kind != k
+                    {
+                        continue;
+                    }
                     if args.direct && !comp.direct {
                         continue;
                     }
@@ -426,8 +446,13 @@ pub fn run_deps(args: DepsCliArgs) -> Result<()> {
                     }
                     let ver = comp.package.version.as_deref().unwrap_or("unpinned");
                     let tag = if comp.direct { "direct" } else { "transitive" };
+                    let kind_badge = if comp.package.kind == ComponentKind::Package {
+                        String::new()
+                    } else {
+                        format!(" [{}]", comp.package.kind)
+                    };
                     println!(
-                        "  [{tag}] {}@{} ({})",
+                        "  [{tag}]{kind_badge} {}@{} ({})",
                         comp.package.name, ver, comp.package.ecosystem
                     );
                 }
@@ -864,4 +889,115 @@ fn print_portfolio_health(portfolio: &libpado::inspection::PortfolioReport) {
         portfolio.deduplication.remote_requests_made,
         portfolio.deduplication.cache_hits,
     );
+}
+
+pub fn run_ecosystems(json: bool) -> Result<()> {
+    let extractors = builtin_extractors();
+    let rows: Vec<_> = extractors
+        .iter()
+        .map(|ext| {
+            let desc = ext.descriptor();
+            let caps = ext.capabilities();
+            serde_json::json!({
+                "id": desc.id,
+                "name": desc.name,
+                "ecosystems": desc.ecosystems,
+                "capabilities": caps,
+            })
+        })
+        .collect();
+
+    if json {
+        write_json(&rows)?;
+    } else {
+        println!("Registered native extractors ({}):", rows.len());
+        for row in &rows {
+            let id = row["id"].as_str().unwrap_or("");
+            let ecos = row["ecosystems"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            let caps = &row["capabilities"];
+            let flag = |k: &str| if caps[k].as_bool().unwrap_or(false) { "yes" } else { "no" };
+            println!(
+                "  {id:<22} [{ecos}]  decl:{} res:{} adv:{} meta:{}",
+                flag("declarations"),
+                flag("resolved_inventory"),
+                flag("advisories"),
+                flag("update_candidates"),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn run_providers(capability: Option<&str>, ecosystem: Option<&str>, json: bool) -> Result<()> {
+    let providers = [
+        serde_json::json!({
+            "id": "deps.dev",
+            "capabilities": ["package-versions", "package-metadata", "dependency-graph", "licenses"],
+            "ecosystems": ["cargo", "npm", "pnpm", "yarn", "bun", "pypi", "go", "maven", "gradle", "nuget", "rubygems"],
+        }),
+        serde_json::json!({
+            "id": "osv",
+            "capabilities": ["advisories"],
+            "ecosystems": ["cargo", "npm", "pnpm", "yarn", "bun", "pypi", "go", "maven", "gradle", "nuget", "rubygems", "packagist", "pub", "hex", "swift", "github-actions"],
+        }),
+        serde_json::json!({
+            "id": "endoflife.date",
+            "capabilities": ["release-lifecycle"],
+            "ecosystems": ["python", "node", "go", "rust", "ruby", "php", "dotnet", "java"],
+        }),
+        serde_json::json!({
+            "id": "forge",
+            "capabilities": ["repository-metadata", "continuous-integration", "releases"],
+            "ecosystems": ["github", "gitlab"],
+        }),
+    ];
+
+    let cap_filter = capability.map(|s| s.trim().to_ascii_lowercase());
+    let eco_filter = ecosystem.map(|s| s.trim().to_ascii_lowercase());
+
+    let filtered: Vec<_> = providers
+        .into_iter()
+        .filter(|p| {
+            cap_filter.as_deref().is_none_or(|c| {
+                p["capabilities"]
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(c)))
+            })
+        })
+        .filter(|p| {
+            eco_filter.as_deref().is_none_or(|e| {
+                p["ecosystems"]
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(e)))
+            })
+        })
+        .collect();
+
+    if json {
+        write_json(&filtered)?;
+    } else {
+        println!("Configured remote providers ({}):", filtered.len());
+        for p in &filtered {
+            let id = p["id"].as_str().unwrap_or("");
+            let caps = p["capabilities"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            println!("  {id:<16} caps: {caps}");
+        }
+    }
+    Ok(())
 }

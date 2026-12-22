@@ -217,6 +217,8 @@ pub enum Commands {
         #[arg(long)]
         extractor: Option<String>,
         #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
         all: bool,
         #[arg(long)]
         name: Option<String>,
@@ -322,6 +324,22 @@ pub enum Commands {
         project_type: Option<String>,
         #[arg(long)]
         starred: bool,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 9)]
+    Ecosystems {
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 9)]
+    Providers {
+        #[arg(long)]
+        capability: Option<String>,
+        #[arg(long)]
+        ecosystem: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -839,6 +857,7 @@ impl Commands {
                 json,
                 from_sbom,
                 extractor,
+                kind,
                 all,
                 name,
                 tags,
@@ -853,6 +872,7 @@ impl Commands {
                 json,
                 from_sbom,
                 extractor,
+                kind,
                 workspace,
                 all,
                 name,
@@ -958,6 +978,12 @@ impl Commands {
                 starred,
                 json,
             }),
+            Commands::Ecosystems { json } => intel::run_ecosystems(json),
+            Commands::Providers {
+                capability,
+                ecosystem,
+                json,
+            } => intel::run_providers(capability.as_deref(), ecosystem.as_deref(), json),
             Commands::Type => info::run_type(),
             Commands::Files {
                 pattern,
