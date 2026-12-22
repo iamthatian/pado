@@ -242,7 +242,7 @@ fn extract_devcontainer(
     }
 }
 
-fn record_image(
+pub(crate) fn record_image(
     raw_ref: &str,
     path: &Path,
     owner: &ComponentId,

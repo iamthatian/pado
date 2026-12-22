@@ -32,10 +32,7 @@ impl InventoryExtractor for PythonExtractor {
             || project.entries.contains("Pipfile.lock")
             || project.entries.contains("pylock.toml");
         let has_manifest = project.entries.contains("pyproject.toml")
-            || project.entries.contains("requirements.txt")
-            || project.entries.contains("pixi.toml")
-            || project.entries.contains("environment.yml")
-            || project.entries.contains("environment.yaml");
+            || project.entries.contains("requirements.txt");
 
         if has_lock {
             SupportLevel::Full
@@ -74,104 +71,25 @@ impl InventoryExtractor for PythonExtractor {
 
         let mut direct_names: BTreeSet<String> = BTreeSet::new();
         let owner = ComponentId::new(format!("pypi:workspace:{}", project.name));
+        let mut has_custom_index = has_custom_pip_conf(&project.root);
+        let mut pyproject_doc: Option<toml::Value> = None;
 
         // 1. pyproject.toml declarations
         let pyproject_path = project.root.join("pyproject.toml");
         if pyproject_path.exists() {
-            let ev = evidence.add(
-                EvidenceKind::Manifest {
-                    path: pyproject_path.clone(),
-                },
-                None,
-            );
             let raw = fs::read_to_string(&pyproject_path)
                 .map_err(|e| format!("failed to read pyproject.toml: {e}"))?;
             match toml::from_str::<toml::Value>(&raw) {
                 Ok(doc) => {
-                    // PEP 621 `[project].dependencies`
-                    if let Some(deps) = doc
-                        .get("project")
-                        .and_then(|p| p.get("dependencies"))
-                        .and_then(|d| d.as_array())
-                    {
-                        for item in deps.iter().filter_map(|v| v.as_str()) {
-                            if let Some(decl) = parse_pep508_requirement(
-                                item,
-                                &owner,
-                                &eco,
-                                DependencyScope::Runtime,
-                                &ev,
-                            ) {
-                                direct_names.insert(normalize_pypi_name(&decl.package.name));
-                                inventory.declarations.push(decl);
-                            }
-                        }
+                    if pyproject_has_custom_index(&doc) {
+                        has_custom_index = true;
                     }
-                    // PEP 621 `[project.optional-dependencies]`
-                    if let Some(opt_table) = doc
-                        .get("project")
-                        .and_then(|p| p.get("optional-dependencies"))
-                        .and_then(|d| d.as_table())
-                    {
-                        for (_group, arr) in opt_table {
-                            if let Some(items) = arr.as_array() {
-                                for item in items.iter().filter_map(|v| v.as_str()) {
-                                    if let Some(decl) = parse_pep508_requirement(
-                                        item,
-                                        &owner,
-                                        &eco,
-                                        DependencyScope::Optional,
-                                        &ev,
-                                    ) {
-                                        direct_names
-                                            .insert(normalize_pypi_name(&decl.package.name));
-                                        inventory.declarations.push(decl);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Poetry `[tool.poetry.dependencies]`
-                    if let Some(poetry_deps) = doc
-                        .get("tool")
-                        .and_then(|t| t.get("poetry"))
-                        .and_then(|p| p.get("dependencies"))
-                        .and_then(|d| d.as_table())
-                    {
-                        for (name, val) in poetry_deps {
-                            if name.eq_ignore_ascii_case("python") {
-                                continue;
-                            }
-                            let req = val.as_str().map(str::to_string).or_else(|| {
-                                val.get("version")
-                                    .and_then(|v| v.as_str())
-                                    .map(str::to_string)
-                            });
-                            direct_names.insert(normalize_pypi_name(name));
-                            inventory.declarations.push(DependencyDeclaration {
-                                owner: owner.clone(),
-                                package: PackageIdentity::new(
-                                    eco.clone(),
-                                    name,
-                                    None,
-                                    PackageSource::Registry(RegistryIdentity::public(
-                                        "https://pypi.org",
-                                    )),
-                                ),
-                                requirement: req,
-                                scope: DependencyScope::Runtime,
-                                platform: None,
-                                features: Vec::new(),
-                                alias_of: None,
-                                evidence: ev.clone(),
-                            });
-                        }
-                    }
+                    pyproject_doc = Some(doc);
                 }
                 Err(e) => {
                     inventory.diagnostics.push(ExtractionDiagnostic {
                         rule_id: "manifest.invalid".to_string(),
-                        path: Some(pyproject_path),
+                        path: Some(pyproject_path.clone()),
                         message: format!("invalid pyproject.toml: {e}"),
                         is_error: true,
                     });
@@ -179,17 +97,135 @@ impl InventoryExtractor for PythonExtractor {
             }
         }
 
-        // 2. requirements.txt
+        // Scan requirements.txt index directives before assigning source provenance
         let req_path = project.root.join("requirements.txt");
-        if req_path.exists() {
+        let req_raw = if req_path.exists() {
+            let raw = fs::read_to_string(&req_path)
+                .map_err(|e| format!("failed to read requirements.txt: {e}"))?;
+            if requirements_has_custom_index(&raw) {
+                has_custom_index = true;
+            }
+            Some(raw)
+        } else {
+            None
+        };
+
+        let default_source = if has_custom_index {
+            PackageSource::Unknown
+        } else {
+            PackageSource::Registry(RegistryIdentity::public("https://pypi.org"))
+        };
+
+        if let Some(ref doc) = pyproject_doc {
+            let ev = evidence.add(
+                EvidenceKind::Manifest {
+                    path: pyproject_path.clone(),
+                },
+                None,
+            );
+            // PEP 621 `[project].dependencies`
+            if let Some(deps) = doc
+                .get("project")
+                .and_then(|p| p.get("dependencies"))
+                .and_then(|d| d.as_array())
+            {
+                for item in deps.iter().filter_map(|v| v.as_str()) {
+                    if let Some(decl) = parse_pep508_requirement(
+                        item,
+                        &owner,
+                        &eco,
+                        DependencyScope::Runtime,
+                        default_source.clone(),
+                        &ev,
+                    ) {
+                        direct_names.insert(normalize_pypi_name(&decl.package.name));
+                        inventory.declarations.push(decl);
+                    }
+                }
+            }
+            // PEP 621 `[project.optional-dependencies]`
+            if let Some(opt_table) = doc
+                .get("project")
+                .and_then(|p| p.get("optional-dependencies"))
+                .and_then(|d| d.as_table())
+            {
+                for (_group, arr) in opt_table {
+                    if let Some(items) = arr.as_array() {
+                        for item in items.iter().filter_map(|v| v.as_str()) {
+                            if let Some(decl) = parse_pep508_requirement(
+                                item,
+                                &owner,
+                                &eco,
+                                DependencyScope::Optional,
+                                default_source.clone(),
+                                &ev,
+                            ) {
+                                direct_names.insert(normalize_pypi_name(&decl.package.name));
+                                inventory.declarations.push(decl);
+                            }
+                        }
+                    }
+                }
+            }
+            // Poetry `[tool.poetry.dependencies]`
+            if let Some(poetry_deps) = doc
+                .get("tool")
+                .and_then(|t| t.get("poetry"))
+                .and_then(|p| p.get("dependencies"))
+                .and_then(|d| d.as_table())
+            {
+                for (name, val) in poetry_deps {
+                    if name.eq_ignore_ascii_case("python") {
+                        continue;
+                    }
+                    let req = val.as_str().map(str::to_string).or_else(|| {
+                        val.get("version")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                    });
+                    let pkg_source = if let Some(src_name) =
+                        val.get("source").and_then(|v| v.as_str())
+                        && !src_name.eq_ignore_ascii_case("pypi")
+                    {
+                        PackageSource::Unknown
+                    } else if let Some(git) = val.get("git").and_then(|v| v.as_str()) {
+                        PackageSource::Git(crate::inspection::inventory::GitSource {
+                            url: git.to_string(),
+                            reference: val
+                                .get("tag")
+                                .or_else(|| val.get("branch"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string),
+                            revision: val.get("rev").and_then(|v| v.as_str()).map(str::to_string),
+                        })
+                    } else if val.get("path").is_some() {
+                        PackageSource::Workspace
+                    } else {
+                        default_source.clone()
+                    };
+                    direct_names.insert(normalize_pypi_name(name));
+                    inventory.declarations.push(DependencyDeclaration {
+                        owner: owner.clone(),
+                        package: PackageIdentity::new(eco.clone(), name, None, pkg_source),
+                        requirement: req,
+                        scope: DependencyScope::Runtime,
+                        platform: None,
+                        features: Vec::new(),
+                        alias_of: None,
+                        evidence: ev.clone(),
+                    });
+                }
+            }
+        }
+
+        // 2. requirements.txt
+        if let Some(raw) = req_raw {
             let ev = evidence.add(
                 EvidenceKind::Manifest {
                     path: req_path.clone(),
                 },
                 None,
             );
-            let raw = fs::read_to_string(&req_path)
-                .map_err(|e| format!("failed to read requirements.txt: {e}"))?;
             let mut all_pinned = true;
             let mut count = 0usize;
             for line in raw.lines() {
@@ -197,9 +233,14 @@ impl InventoryExtractor for PythonExtractor {
                 if trimmed.is_empty() || trimmed.starts_with('-') {
                     continue;
                 }
-                if let Some(decl) =
-                    parse_pep508_requirement(trimmed, &owner, &eco, DependencyScope::Runtime, &ev)
-                {
+                if let Some(decl) = parse_pep508_requirement(
+                    trimmed,
+                    &owner,
+                    &eco,
+                    DependencyScope::Runtime,
+                    default_source.clone(),
+                    &ev,
+                ) {
                     count += 1;
                     let norm_name = normalize_pypi_name(&decl.package.name);
                     direct_names.insert(norm_name);
@@ -278,12 +319,8 @@ impl InventoryExtractor for PythonExtractor {
                 let is_direct = direct_names.contains(&normalize_pypi_name(name));
                 let ver_label = version.as_deref().unwrap_or("unknown");
                 let comp_id = ComponentId::new(format!("pypi:{name}@{ver_label}"));
-                let identity = PackageIdentity::new(
-                    eco.clone(),
-                    name,
-                    version,
-                    PackageSource::Registry(RegistryIdentity::public("https://pypi.org")),
-                );
+                let source = classify_pylock_source(pkg, &default_source);
+                let identity = PackageIdentity::new(eco.clone(), name, version, source);
                 inventory.components.push(ResolvedComponent {
                     id: comp_id.clone(),
                     package: identity,
@@ -349,7 +386,7 @@ impl InventoryExtractor for PythonExtractor {
                         .get("version")
                         .and_then(|v| v.as_str())
                         .map(str::to_string);
-                    let source = classify_python_lock_source(pkg);
+                    let source = classify_python_lock_source(pkg, &default_source);
                     let comp_id = ComponentId::new(format!(
                         "pypi:{name}@{}",
                         version.as_deref().unwrap_or("unknown")
@@ -392,6 +429,7 @@ impl InventoryExtractor for PythonExtractor {
                     },
                     None,
                 );
+                let pipfile_source = classify_pipfile_meta_source(&doc, &default_source);
                 for (section, scope) in [
                     ("default", DependencyScope::Runtime),
                     ("develop", DependencyScope::Dev),
@@ -406,14 +444,32 @@ impl InventoryExtractor for PythonExtractor {
                                 "pypi:{name}@{}",
                                 ver.as_deref().unwrap_or("unknown")
                             ));
-                            let identity = PackageIdentity::new(
-                                eco.clone(),
-                                name,
-                                ver,
-                                PackageSource::Registry(RegistryIdentity::public(
-                                    "https://pypi.org",
-                                )),
-                            );
+                            let pkg_source = if let Some(git) =
+                                val.get("git").and_then(|v| v.as_str())
+                            {
+                                PackageSource::Git(crate::inspection::inventory::GitSource {
+                                    url: git.to_string(),
+                                    reference: None,
+                                    revision: val
+                                        .get("ref")
+                                        .and_then(|v| v.as_str())
+                                        .map(str::to_string),
+                                })
+                            } else if val.get("path").is_some() {
+                                PackageSource::Workspace
+                            } else if let Some(idx_name) = val.get("index").and_then(|v| v.as_str())
+                            {
+                                if idx_name.eq_ignore_ascii_case("pypi") {
+                                    PackageSource::Registry(RegistryIdentity::public(
+                                        "https://pypi.org",
+                                    ))
+                                } else {
+                                    PackageSource::Unknown
+                                }
+                            } else {
+                                pipfile_source.clone()
+                            };
+                            let identity = PackageIdentity::new(eco.clone(), name, ver, pkg_source);
                             inventory.components.push(ResolvedComponent {
                                 id: comp_id.clone(),
                                 package: identity,
@@ -440,13 +496,164 @@ impl InventoryExtractor for PythonExtractor {
     }
 }
 
-fn classify_python_lock_source(pkg: &toml::Value) -> PackageSource {
+fn is_public_pypi_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    if let Ok(parsed) = url::Url::parse(&lower)
+        && let Some(host) = parsed.host_str()
+    {
+        return matches!(
+            host,
+            "pypi.org" | "files.pythonhosted.org" | "pypi.python.org"
+        );
+    }
+    false
+}
+
+fn has_custom_pip_conf(root: &std::path::Path) -> bool {
+    let path = root.join("pip.conf");
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with('#') || t.starts_with(';') {
+            continue;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            let key = k.trim().to_ascii_lowercase();
+            if matches!(key.as_str(), "index-url" | "extra-index-url" | "find-links")
+                && !is_public_pypi_url(v)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn pyproject_has_custom_index(doc: &toml::Value) -> bool {
+    if let Some(indices) = doc
+        .get("tool")
+        .and_then(|t| t.get("uv"))
+        .and_then(|u| u.get("index"))
+        .and_then(|v| v.as_array())
+    {
+        for idx in indices {
+            if let Some(u) = idx.get("url").and_then(|v| v.as_str())
+                && !is_public_pypi_url(u)
+            {
+                return true;
+            }
+        }
+    }
+    if let Some(sources) = doc
+        .get("tool")
+        .and_then(|t| t.get("poetry"))
+        .and_then(|p| p.get("source"))
+        .and_then(|v| v.as_array())
+    {
+        for src in sources {
+            if let Some(u) = src.get("url").and_then(|v| v.as_str())
+                && !is_public_pypi_url(u)
+            {
+                return true;
+            }
+        }
+    }
+    if let Some(u) = doc
+        .get("tool")
+        .and_then(|t| t.get("uv"))
+        .and_then(|u| u.get("index-url"))
+        .and_then(|v| v.as_str())
+        && !is_public_pypi_url(u)
+    {
+        return true;
+    }
+    false
+}
+
+fn requirements_has_custom_index(raw: &str) -> bool {
+    for line in raw.lines() {
+        let t = line.split('#').next().unwrap_or("").trim();
+        for flag in ["--index-url", "--extra-index-url", "-i"] {
+            if let Some(rest) = t.strip_prefix(flag) {
+                let url = rest.trim().trim_start_matches('=').trim();
+                if !url.is_empty() && !is_public_pypi_url(url) {
+                    return true;
+                }
+            }
+        }
+        if t.starts_with("--find-links") || t.starts_with("-f ") {
+            return true;
+        }
+    }
+    false
+}
+
+fn classify_pylock_source(pkg: &toml::Value, default_source: &PackageSource) -> PackageSource {
+    if pkg.get("directory").is_some() {
+        return PackageSource::Workspace;
+    }
+    if let Some(vcs) = pkg.get("vcs")
+        && let Some(url) = vcs.get("url").and_then(|v| v.as_str())
+    {
+        return PackageSource::Git(crate::inspection::inventory::GitSource {
+            url: url.to_string(),
+            reference: vcs
+                .get("requested-revision")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            revision: vcs
+                .get("commit-id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+        });
+    }
+    if let Some(idx) = pkg.get("index").and_then(|v| v.as_str()) {
+        if is_public_pypi_url(idx) {
+            return PackageSource::Registry(RegistryIdentity::public(idx));
+        }
+        return PackageSource::Registry(RegistryIdentity::alternative(idx));
+    }
+    default_source.clone()
+}
+
+fn classify_pipfile_meta_source(
+    doc: &serde_json::Value,
+    default_source: &PackageSource,
+) -> PackageSource {
+    if let Some(sources) = doc
+        .get("_meta")
+        .and_then(|m| m.get("sources"))
+        .and_then(|v| v.as_array())
+    {
+        let mut saw_public = false;
+        for src in sources {
+            if let Some(url) = src.get("url").and_then(|v| v.as_str()) {
+                if is_public_pypi_url(url) {
+                    saw_public = true;
+                } else {
+                    return PackageSource::Unknown;
+                }
+            }
+        }
+        if saw_public {
+            return PackageSource::Registry(RegistryIdentity::public("https://pypi.org"));
+        }
+    }
+    default_source.clone()
+}
+
+fn classify_python_lock_source(pkg: &toml::Value, default_source: &PackageSource) -> PackageSource {
     if let Some(src) = pkg.get("source").and_then(|v| v.as_table()) {
-        if src.get("editable").is_some() || src.get("virtual").is_some() {
+        if src.get("editable").is_some()
+            || src.get("virtual").is_some()
+            || src.get("directory").is_some()
+        {
             return PackageSource::Workspace;
         }
         if let Some(reg) = src.get("registry").and_then(|v| v.as_str()) {
-            if reg.contains("pypi.org") {
+            if is_public_pypi_url(reg) {
                 return PackageSource::Registry(RegistryIdentity::public(reg));
             }
             return PackageSource::Registry(RegistryIdentity::alternative(reg));
@@ -459,7 +666,7 @@ fn classify_python_lock_source(pkg: &toml::Value) -> PackageSource {
             });
         }
     }
-    PackageSource::Registry(RegistryIdentity::public("https://pypi.org"))
+    default_source.clone()
 }
 
 fn normalize_pypi_name(name: &str) -> String {
@@ -472,6 +679,7 @@ fn parse_pep508_requirement(
     owner: &ComponentId,
     eco: &EcosystemId,
     scope: DependencyScope,
+    default_source: PackageSource,
     ev: &crate::inspection::evidence::EvidenceId,
 ) -> Option<DependencyDeclaration> {
     let (spec_part, marker) = match raw.split_once(';') {
@@ -519,12 +727,7 @@ fn parse_pep508_requirement(
 
     Some(DependencyDeclaration {
         owner: owner.clone(),
-        package: PackageIdentity::new(
-            eco.clone(),
-            name,
-            None,
-            PackageSource::Registry(RegistryIdentity::public("https://pypi.org")),
-        ),
+        package: PackageIdentity::new(eco.clone(), name, None, default_source),
         requirement,
         scope,
         platform: marker,
