@@ -11,7 +11,8 @@ Pado (`pado`) is a fast, frecency-ranked project navigator inspired by Emacs Pro
 - **Composable machine-readable output**: Every query-oriented command supports `--format text|json|jsonl|tsv|path` and `--null` for safe `xargs -0`, `jq`, and editor pipelines.
 - **Zero-config build, test, run & command inspection (`pado actions` / `pado action resolve` / `pado build`)**: Autodetects build systems, resolves `.pado.toml` and custom-type commands without executing them, and runs them safely.
 - **Configurable search presets & annotations (`pado todo` / `pado search --preset`)**: Deterministic ripgrep-backed annotation and custom regex preset search across one or many projects.
-- **Project insights (`padofetch`)**: Language statistics (`tokei`), Git/VCS status (`padofetch status`), project health checks, dependency listings, and outdated package audits.
+- **Project & portfolio health intelligence (`pado health` / `deps` / `outdated` / `audit` / `toolchains` / `status`)**: Offline-first, ecosystem-agnostic dependency inventory (Cargo, npm/pnpm/Yarn/Bun, Python, Go, Swift, CycloneDX/SPDX SBOMs), OSV vulnerability auditing, `deps.dev` update candidates, SPDX license policies, `endoflife.date` runtime lifecycles, Git forge CI status, and cross-project portfolio deduplication backed by a shared SQLite cache.
+- **Project presentation (`padofetch`)**: Neofetch-style language statistics (`tokei`), ASCII logos, multi-project VCS status (`padofetch status`), and compatibility wrappers consuming `libpado::inspection`.
 - **Migrations & diagnostics**: `pado import --from zoxide|projectile`, `pado doctor`, and shell completions (`pado completions <shell>`).
 
 ## Installation
@@ -103,9 +104,60 @@ Run these from anywhere inside a project:
 - `pado tree` – display the directory tree from the project root.
 - `padofetch info [--json] [--ascii <lang>|--no-ascii] [--no-color]` / `padoinfo` – Neofetch-style project overview with language ASCII art, `tokei` language bars, and Git branch/contributor stats.
 - `padofetch status [--all|--tag <tag>|--type <type>] [--upstream] [--json]` – lightweight multi-project VCS status table (branch/revision, clean/modified/conflict state, local upstream divergence).
-- `padofetch health` / `padohealth` – check `.gitignore`, README, LICENSE, lockfiles, and environments.
-- `padofetch deps` / `padodeps` – summarize project dependencies.
+- `padofetch health` / `padohealth` – presentation-oriented health summary backed by `libpado::inspection`.
+- `padofetch deps` / `padodeps` – presentation-oriented dependency summary backed by `libpado::inspection`.
 - `padofetch outdated` / `padooutdated` – run the ecosystem's outdated-dependency check.
+
+## Project health & development intelligence
+
+Pado provides local-first, ecosystem-agnostic project and portfolio intelligence via `libpado::inspection` (feature-gated so minimal `libpado` consumers stay zero-overhead). All intelligence commands default to **offline** mode — navigation never triggers networking, private/local/workspace packages are never sent to public providers, and repository-defined checks never execute without explicit authorization.
+
+### Commands
+
+```bash
+# Single project health & diagnostics
+pado health                                     # offline inspection (local + cache)
+pado health --local                             # strictly local, zero cache/network
+pado health --online --explain                  # enrich with OSV, deps.dev, endoflife.date, Git forges
+pado health --dry-run                           # show planned remote requests without sending them
+pado health --only security,toolchains --json   # filter categories & emit versioned schema v1 JSON
+pado health --online --fail-on warning --require-complete
+
+# Dependency inventory, graph queries & SBOM interoperability
+pado deps --direct                              # direct resolved dependencies
+pado deps --transitive                          # transitive resolved dependencies
+pado deps --why tokio                           # explain dependency paths to a package
+pado deps --format cyclonedx                    # export CycloneDX 1.5 JSON (or --format spdx)
+pado deps --from-sbom ./bom.cdx.json            # import CycloneDX or SPDX JSON SBOM
+pado deps --extractor syft                      # optional external Syft cataloger
+
+# Ecosystem-aware update candidates & security auditing
+pado outdated --online                          # compatible & major update candidates (SemVer/npm/PEP 440)
+pado outdated --offline --compatible            # compatible updates from shared cache
+pado audit --online --fail-on warning           # OSV.dev batched advisory audit
+pado audit --provider osv-scanner               # optional external osv-scanner adapter
+
+# Toolchains & repository/CI status
+pado toolchains                                 # static toolchain declarations (zero subprocesses)
+pado toolchains --probe --online                # opt-in host probe + endoflife.date lifecycle check
+pado status --online                            # local VCS state + commit-specific CI (guards dirty worktrees)
+
+# Cross-project portfolio intelligence (globally deduplicated via shared SQLite cache)
+pado health --all --online --only security --json
+pado health --all --tag work --starred
+pado deps --all --name openssl --json
+pado outdated --all --direct
+pado toolchains --all --unsupported
+```
+
+### Exit codes for automation
+
+| Code | Meaning |
+|---|---|
+| `0` | Inspection succeeded without violating `--fail-on` |
+| `1` | Active findings met or exceeded `--fail-on` severity |
+| `2` | Invalid CLI invocation or conflicting flags |
+| `3` | Inspection was incomplete when `--require-complete` was set |
 
 ## Composable Unix pipelines
 
@@ -156,6 +208,19 @@ lint = "cargo clippy --workspace --all-targets -- -D warnings"
 
 [search.presets.todo]
 keywords = ["TODO", "FIXME", "SAFETY", "SECURITY"]
+
+[health]
+profile = "production"
+
+[health.rules]
+"security.vulnerability" = "error"
+
+[[health.exceptions]]
+rule = "security.vulnerability"
+advisory = "GHSA-example"
+package = "pkg:cargo/example"
+reason = "Affected code path is not reachable"
+expires = "2027-03-01"
 ```
 
 ## Configuration & environment variables
@@ -194,6 +259,7 @@ Supported environment variables:
 
 - `PADO_DATA_DIR` – override directory storing `projects.json`.
 - `PADO_CONFIG_DIR` – override directory storing `config.toml`.
+- `PADO_CACHE_DIR` – override directory storing `intelligence.sqlite` (shared metadata/advisory cache).
 - `PADO_MAXAGE` – override `defaults.max_age` rank aging threshold.
 - `PADO_EXCLUDE_DIRS` – `:`-separated (or `;`-separated on Windows) exclusion paths/globs.
 - `PADO_FZF_OPTS` – custom options passed to `fzf` in `pado query -i`.
