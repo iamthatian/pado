@@ -958,6 +958,21 @@ pub fn run_providers(capability: Option<&str>, ecosystem: Option<&str>, json: bo
             "capabilities": ["repository-metadata", "continuous-integration", "releases"],
             "ecosystems": ["github", "gitlab"],
         }),
+        serde_json::json!({
+            "id": "native-registries",
+            "capabilities": ["package-versions", "package-metadata", "licenses"],
+            "ecosystems": ["cargo", "npm", "pypi", "packagist", "pub", "hex", "deno"],
+        }),
+        serde_json::json!({
+            "id": "cisa-kev",
+            "capabilities": ["advisories"],
+            "ecosystems": ["*"],
+        }),
+        serde_json::json!({
+            "id": "first-epss",
+            "capabilities": ["advisories"],
+            "ecosystems": ["*"],
+        }),
     ];
 
     let cap_filter = capability.map(|s| s.trim().to_ascii_lowercase());
