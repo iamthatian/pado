@@ -368,10 +368,99 @@ impl Default for UreqTransport {
 #[cfg(feature = "network")]
 const MAX_REDIRECTS: usize = 5;
 
+/// Custom `ureq` resolver that validates every resolved socket address against
+/// [`is_forbidden_ip`] at connection time, eliminating the TOCTOU / DNS rebinding
+/// window between preflight validation and socket connect.
+#[cfg(feature = "network")]
+#[derive(Debug)]
+struct SsrfGuardedResolver;
+
+#[cfg(feature = "network")]
+impl ureq::unversioned::resolver::Resolver for SsrfGuardedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        _timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let scheme = uri.scheme_str().unwrap_or("https");
+        let Some(authority) = uri.authority() else {
+            return Err(ureq::Error::BadUri("missing authority".to_string()));
+        };
+        let host = authority.host();
+        let trimmed_host = host.trim_start_matches('[').trim_end_matches(']');
+        let port = authority
+            .port_u16()
+            .unwrap_or(if scheme.eq_ignore_ascii_case("http") {
+                80
+            } else {
+                443
+            });
+
+        // Reject forbidden literal IPs before any lookup.
+        if let Ok(ip) = trimmed_host.parse::<IpAddr>() {
+            if is_forbidden_ip(ip) {
+                return Err(ureq::Error::Other(Box::new(TransportError::BlockedUrl(
+                    format!("refusing to connect to forbidden IP '{ip}'"),
+                ))));
+            }
+            let mut result = self.empty();
+            result.push(std::net::SocketAddr::new(ip, port));
+            return Ok(result);
+        }
+
+        let lower = trimmed_host.trim_end_matches('.').to_ascii_lowercase();
+        if lower.is_empty()
+            || lower == "localhost"
+            || lower.ends_with(".localhost")
+            || lower.ends_with(".local")
+            || lower.ends_with(".internal")
+            || lower == "metadata.google.internal"
+        {
+            return Err(ureq::Error::Other(Box::new(TransportError::BlockedUrl(
+                format!("refusing to connect to local/internal host '{trimmed_host}'"),
+            ))));
+        }
+
+        let addrs: Vec<std::net::SocketAddr> = (trimmed_host, port)
+            .to_socket_addrs()
+            .map_err(|_| ureq::Error::HostNotFound)?
+            .collect();
+
+        if addrs.is_empty() {
+            return Err(ureq::Error::HostNotFound);
+        }
+
+        // Reject the entire response if ANY returned address is forbidden.
+        for addr in &addrs {
+            if is_forbidden_ip(addr.ip()) {
+                return Err(ureq::Error::Other(Box::new(TransportError::BlockedUrl(
+                    format!(
+                        "host '{trimmed_host}' resolved to forbidden IP '{}'",
+                        addr.ip()
+                    ),
+                ))));
+            }
+        }
+
+        let ip_family = config.ip_family();
+        let wanted = ip_family.keep_wanted(addrs.into_iter());
+        let mut result = self.empty();
+        for addr in wanted.take(16) {
+            result.push(addr);
+        }
+        if result.is_empty() {
+            Err(ureq::Error::HostNotFound)
+        } else {
+            Ok(result)
+        }
+    }
+}
+
 #[cfg(feature = "network")]
 impl HttpTransport for UreqTransport {
     fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
-        let mut current_url = validate_resolved_url(&req.url)?;
+        let mut current_url = validate_and_parse_url(&req.url)?;
         let mut current_method = req.method;
         let mut current_headers = req.headers.clone();
         let mut current_body = req.body.clone();
@@ -385,7 +474,11 @@ impl HttpTransport for UreqTransport {
             .max_redirects(0)
             .user_agent(concat!("pado/", env!("CARGO_PKG_VERSION")))
             .build();
-        let agent: ureq::Agent = config.into();
+        let agent = ureq::Agent::with_parts(
+            config,
+            ureq::unversioned::transport::DefaultConnector::default(),
+            SsrfGuardedResolver,
+        );
 
         let mut redirects = 0usize;
         let mut attempt = 0;
@@ -450,7 +543,7 @@ impl HttpTransport for UreqTransport {
                                 redact_url(&loc)
                             ))
                         })?;
-                        let validated_next = validate_resolved_url(resolved_next.as_str())?;
+                        let validated_next = validate_and_parse_url(resolved_next.as_str())?;
                         if !same_origin(&current_url, &validated_next) {
                             strip_sensitive_headers(&mut current_headers);
                         }
@@ -517,6 +610,11 @@ impl HttpTransport for UreqTransport {
                     });
                 }
                 Err(err) => {
+                    if let ureq::Error::Other(ref inner) = err
+                        && let Some(te) = inner.downcast_ref::<TransportError>()
+                    {
+                        return Err(te.clone());
+                    }
                     let msg = err.to_string();
                     let is_timeout = msg.to_ascii_lowercase().contains("timeout");
                     if attempt < self.max_retries {

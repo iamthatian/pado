@@ -43,6 +43,38 @@ fn drain_bounded<R: Read>(mut reader: R, limit: usize) -> Vec<u8> {
     collected
 }
 
+/// Terminates a timed-out child and its entire process group on Unix so descendant processes
+/// cannot continue running or hold stdout/stderr pipes open.
+fn terminate_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id();
+        // Best-effort SIGKILL to the dedicated process group created via `process_group(0)`.
+        let _ = Command::new("kill")
+            .args(["-KILL", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Joins a reader thread with a bounded grace period so a leaked pipe descriptor in an
+/// unkillable descendant cannot hang the caller indefinitely.
+fn join_bounded(handle: std::thread::JoinHandle<Vec<u8>>, grace: Duration) -> Vec<u8> {
+    let deadline = Instant::now() + grace;
+    while !handle.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if handle.is_finished() {
+        handle.join().unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
 /// Runs a subprocess with a wall-clock timeout and concurrent, memory-bounded stdout/stderr capture.
 pub(crate) fn run_bounded_command(
     program: &str,
@@ -50,12 +82,19 @@ pub(crate) fn run_bounded_command(
     cwd: &Path,
     timeout_secs: u64,
 ) -> Result<(i32, String, String), String> {
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to launch '{program}': {e}"))?;
 
@@ -74,27 +113,32 @@ pub(crate) fn run_bounded_command(
     });
 
     let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let mut timed_out = false;
     let exit_code = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status.code().unwrap_or(1)),
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    timed_out = true;
+                    terminate_process_tree(&mut child);
                     break Err(format!("'{program}' timed out after {timeout_secs}s"));
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                terminate_process_tree(&mut child);
                 break Err(format!("error waiting for '{program}': {e}"));
             }
         }
     };
 
-    let stdout_bytes = stdout_handle.join().unwrap_or_default();
-    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+    let grace = if timed_out {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(2)
+    };
+    let stdout_bytes = join_bounded(stdout_handle, grace);
+    let stderr_bytes = join_bounded(stderr_handle, grace);
 
     let code = exit_code?;
     let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();

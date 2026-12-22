@@ -39,6 +39,14 @@ impl EcosystemId {
     pub const DENO: &'static str = "deno";
     pub const CONAN: &'static str = "conan";
     pub const VCPKG: &'static str = "vcpkg";
+    pub const CONDA: &'static str = "conda";
+    pub const BAZEL: &'static str = "bazel";
+    pub const ZIG: &'static str = "zig";
+    pub const KUBERNETES: &'static str = "kubernetes";
+    pub const KUSTOMIZE: &'static str = "kustomize";
+    pub const GITLAB_CI: &'static str = "gitlab-ci";
+    pub const ANSIBLE: &'static str = "ansible";
+    pub const DEVBOX: &'static str = "devbox";
     pub const DOCKER: &'static str = "docker";
     pub const GITHUB_ACTIONS: &'static str = "github-actions";
     pub const GIT: &'static str = "git";
@@ -70,9 +78,13 @@ impl EcosystemId {
             "deno" => "deno",
             "conan" => "conan",
             "vcpkg" => "vcpkg",
+            "conda" | "pixi" => "conda",
             "github-actions" | "gha" => "github",
-            "docker" | "oci" | "container" => "oci",
-            "git" | "git-submodule" => "generic",
+            "gitlab-ci" | "gitlab" => "gitlab",
+            "docker" | "oci" | "container" | "kubernetes" | "k8s" => "oci",
+            "git" | "git-submodule" | "bazel" | "zig" | "kustomize" | "ansible" | "devbox" => {
+                "generic"
+            }
             other => other,
         }
     }

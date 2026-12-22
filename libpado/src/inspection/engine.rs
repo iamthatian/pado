@@ -707,7 +707,15 @@ pub fn inspect_project_health(
             BTreeMap::new();
 
         for comp in &mut inventory.components {
-            if !comp.direct || !is_public_lookup_allowed(comp) {
+            if !is_public_lookup_allowed(comp) {
+                continue;
+            }
+            // Update checks target direct dependencies to avoid noisy transitive upgrade hints,
+            // while license and maintenance metadata enrichment inspects transitive dependencies too.
+            let check_updates_for_comp = comp.direct && options.includes(CheckCategory::Updates);
+            let check_meta_for_comp = options.includes(CheckCategory::Licensing)
+                || options.includes(CheckCategory::Maintenance);
+            if !check_updates_for_comp && !check_meta_for_comp {
                 continue;
             }
             let Some(ref resolved_ver) = comp.package.version else {
@@ -734,7 +742,7 @@ pub fn inspect_project_health(
                         0,
                     ));
 
-                    if options.includes(CheckCategory::Updates) {
+                    if check_updates_for_comp {
                         match deps_dev::fetch_package_versions(
                             &mut runtime,
                             deps_dev_base_url,
@@ -783,8 +791,7 @@ pub fn inspect_project_health(
                         }
                     }
 
-                    if (options.includes(CheckCategory::Maintenance)
-                        || options.includes(CheckCategory::Licensing))
+                    if check_meta_for_comp
                         && let Ok(ver_info) = deps_dev::fetch_version_metadata(
                             &mut runtime,
                             deps_dev_base_url,
@@ -794,6 +801,9 @@ pub fn inspect_project_health(
                             deps_dev_ttl,
                         )
                     {
+                        if !check_updates_for_comp {
+                            coverage.metadata_checked += 1;
+                        }
                         if comp.licenses.is_empty() && !ver_info.licenses.is_empty() {
                             comp.licenses = ver_info.licenses.clone();
                         }
@@ -847,7 +857,7 @@ pub fn inspect_project_health(
                                     &mut raw_findings,
                                 );
                             }
-                            if options.includes(CheckCategory::Updates) {
+                            if check_updates_for_comp {
                                 let decl_req = declared_reqs
                                     .get(&(
                                         comp.package.ecosystem.clone(),
@@ -894,7 +904,7 @@ pub fn inspect_project_health(
                     namespace,
                     provider_type,
                 } => {
-                    if options.includes(CheckCategory::Updates) {
+                    if check_updates_for_comp {
                         let reqs_before = runtime.requests_made;
                         let hits_before = runtime.cache_hits;
                         let ttl = policy.provider_ttl_secs("terraform-registry");
@@ -953,7 +963,7 @@ pub fn inspect_project_health(
                     registry_host,
                     repository,
                 } => {
-                    if options.includes(CheckCategory::Updates) {
+                    if check_updates_for_comp {
                         let reqs_before = runtime.requests_made;
                         let hits_before = runtime.cache_hits;
                         let ttl = policy.provider_ttl_secs("oci-registry");
