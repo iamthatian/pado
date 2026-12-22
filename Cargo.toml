@@ -35,3 +35,8 @@ spdx = "0.10"
 serde_yaml_ng = "0.10"
 ureq = { version = "3.0", default-features = false, features = ["json", "rustls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+url = "2.5"
+packageurl = "0.7"
+pep440_rs = "0.7"
+node-semver = "2.2"
+roxmltree = "0.21"

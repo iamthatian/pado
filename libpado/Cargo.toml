@@ -17,7 +17,7 @@ config = ["serde", "dep:toml"]
 registry = ["dep:chrono"]
 persistence-json = ["registry", "serde", "dep:serde_json", "dep:tempfile"]
 vcs-git = ["dep:gix"]
-inspection = ["serde", "config", "dep:serde_json", "dep:chrono", "dep:semver", "dep:spdx"]
+inspection = ["serde", "config", "dep:serde_json", "dep:chrono", "dep:semver", "dep:spdx", "dep:url", "dep:packageurl", "dep:pep440_rs", "dep:node-semver", "dep:roxmltree"]
 inventory = ["inspection", "dep:serde_yaml_ng"]
 network = ["inspection", "dep:ureq", "dep:rusqlite"]
 external-tools = ["inspection"]
@@ -40,6 +40,11 @@ spdx = { workspace = true, optional = true }
 serde_yaml_ng = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+packageurl = { workspace = true, optional = true }
+pep440_rs = { workspace = true, optional = true }
+node-semver = { workspace = true, optional = true }
+roxmltree = { workspace = true, optional = true }
 
 [build-dependencies]
 serde = { workspace = true }
