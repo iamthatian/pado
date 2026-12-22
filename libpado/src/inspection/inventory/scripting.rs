@@ -1,7 +1,9 @@
 //! Native extractors for Ruby (Bundler), PHP (Composer), Dart/Flutter (Pub),
 //! BEAM (Mix/Hex, Rebar, Gleam), CocoaPods, and Deno.
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 
 use crate::inspection::context::{EcosystemId, ProjectContext};
 use crate::inspection::evidence::{EvidenceKind, EvidenceStore};
@@ -27,6 +29,20 @@ impl InventoryExtractor for RubyExtractor {
             SupportLevel::Full
         } else {
             SupportLevel::None
+        }
+    }
+
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: false,
+            resolved_inventory: true,
+            dependency_graph: false,
+            version_comparison: false,
+            update_candidates: true,
+            advisories: true,
+            licensing: true,
+            lifecycle: false,
         }
     }
 
@@ -63,26 +79,28 @@ impl InventoryExtractor for RubyExtractor {
                 continue;
             }
             // Top-level resolved gems in Gemfile.lock are indented by exactly 4 spaces
-            if in_specs && line.starts_with("    ") && !line.starts_with("      ") {
-                if let Some((name, rest)) = trimmed.split_once(" (") {
-                    let version = rest.trim_end_matches(')');
-                    let id = ComponentId::new(format!("gem:{name}@{version}"));
-                    inventory.components.push(ResolvedComponent {
-                        id,
-                        package: PackageIdentity::new(
-                            eco.clone(),
-                            name,
-                            Some(version.to_string()),
-                            PackageSource::Registry(RegistryIdentity::public("https://rubygems.org")),
-                        ),
-                        checksum: None,
-                        licenses: Vec::new(),
-                        direct: false,
-                        workspace_member: None,
-                        install_path: None,
-                        evidence: vec![ev.clone()],
-                    });
-                }
+            if in_specs
+                && line.starts_with("    ")
+                && !line.starts_with("      ")
+                && let Some((name, rest)) = trimmed.split_once(" (")
+            {
+                let version = rest.trim_end_matches(')');
+                let id = ComponentId::new(format!("gem:{name}@{version}"));
+                inventory.components.push(ResolvedComponent {
+                    id,
+                    package: PackageIdentity::new(
+                        eco.clone(),
+                        name,
+                        Some(version.to_string()),
+                        PackageSource::Registry(RegistryIdentity::public("https://rubygems.org")),
+                    ),
+                    checksum: None,
+                    licenses: Vec::new(),
+                    direct: false,
+                    workspace_member: None,
+                    install_path: None,
+                    evidence: vec![ev.clone()],
+                });
             }
         }
         Ok(inventory)
@@ -107,6 +125,20 @@ impl InventoryExtractor for PhpExtractor {
             SupportLevel::Partial
         } else {
             SupportLevel::None
+        }
+    }
+
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: true,
+            resolved_inventory: true,
+            dependency_graph: false,
+            version_comparison: false,
+            update_candidates: true,
+            advisories: true,
+            licensing: true,
+            lifecycle: false,
         }
     }
 
@@ -245,6 +277,20 @@ impl InventoryExtractor for DartExtractor {
         }
     }
 
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: false,
+            resolved_inventory: true,
+            dependency_graph: false,
+            version_comparison: true,
+            update_candidates: true,
+            advisories: true,
+            licensing: false,
+            lifecycle: false,
+        }
+    }
+
     fn extract(
         &self,
         project: &ProjectContext,
@@ -352,6 +398,20 @@ impl InventoryExtractor for BeamExtractor {
         }
     }
 
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: false,
+            resolved_inventory: true,
+            dependency_graph: false,
+            version_comparison: true,
+            update_candidates: true,
+            advisories: true,
+            licensing: true,
+            lifecycle: false,
+        }
+    }
+
     fn extract(
         &self,
         project: &ProjectContext,
@@ -364,13 +424,14 @@ impl InventoryExtractor for BeamExtractor {
             ..Default::default()
         };
 
-        // Gleam manifest.toml
+        // Gleam manifest.toml (use gleam.toml to distinguish direct dependencies)
         let manifest_path = project.root.join("manifest.toml");
         if manifest_path.is_file()
             && let Ok(raw) = fs::read_to_string(&manifest_path)
             && let Ok(doc) = toml::from_str::<toml::Value>(&raw)
             && let Some(pkgs) = doc.get("packages").and_then(|v| v.as_array())
         {
+            let direct_gleam = read_gleam_direct_deps(&project.root);
             let ev = evidence.add(
                 EvidenceKind::Lockfile {
                     path: manifest_path,
@@ -386,21 +447,30 @@ impl InventoryExtractor for BeamExtractor {
                     .get("version")
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
+                let source = match pkg.get("source").and_then(|v| v.as_str()) {
+                    Some("hex") => PackageSource::Registry(RegistryIdentity::public("https://hex.pm")),
+                    Some("local") => PackageSource::LocalPath {
+                        path: std::path::PathBuf::from(
+                            pkg.get("path")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("."),
+                        ),
+                    },
+                    _ => PackageSource::Unknown,
+                };
                 let id = ComponentId::new(format!(
                     "hex:{name}@{}",
                     version.as_deref().unwrap_or("unknown")
                 ));
                 inventory.components.push(ResolvedComponent {
                     id,
-                    package: PackageIdentity::new(
-                        eco.clone(),
-                        name,
-                        version,
-                        PackageSource::Registry(RegistryIdentity::public("https://hex.pm")),
-                    ),
-                    checksum: None,
+                    package: PackageIdentity::new(eco.clone(), name, version, source),
+                    checksum: pkg
+                        .get("outer_checksum")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
                     licenses: Vec::new(),
-                    direct: false,
+                    direct: direct_gleam.contains(name),
                     workspace_member: None,
                     install_path: None,
                     evidence: vec![ev.clone()],
@@ -414,6 +484,7 @@ impl InventoryExtractor for BeamExtractor {
         if mix_lock.is_file()
             && let Ok(raw) = fs::read_to_string(&mix_lock)
         {
+            let direct_mix = read_mix_direct_deps(&project.root);
             let ev = evidence.add(
                 EvidenceKind::Lockfile {
                     path: mix_lock,
@@ -440,7 +511,7 @@ impl InventoryExtractor for BeamExtractor {
                             ),
                             checksum: None,
                             licenses: Vec::new(),
-                            direct: false,
+                            direct: direct_mix.contains(name),
                             workspace_member: None,
                             install_path: None,
                             evidence: vec![ev.clone()],
@@ -448,10 +519,133 @@ impl InventoryExtractor for BeamExtractor {
                     }
                 }
             }
+            return Ok(inventory);
+        }
+
+        // Erlang rebar.lock: `{<<"name">>,{pkg,<<"hex_name">>,<<"1.2.3">>},0}`
+        let rebar_lock = project.root.join("rebar.lock");
+        if rebar_lock.is_file()
+            && let Ok(raw) = fs::read_to_string(&rebar_lock)
+        {
+            let ev = evidence.add(
+                EvidenceKind::Lockfile {
+                    path: rebar_lock,
+                    format_version: None,
+                },
+                None,
+            );
+            for (name, version, level) in parse_rebar_lock_entries(&raw) {
+                let id = ComponentId::new(format!("hex:{name}@{version}"));
+                inventory.components.push(ResolvedComponent {
+                    id,
+                    package: PackageIdentity::new(
+                        eco.clone(),
+                        &name,
+                        Some(version),
+                        PackageSource::Registry(RegistryIdentity::public("https://hex.pm")),
+                    ),
+                    checksum: None,
+                    licenses: Vec::new(),
+                    direct: level == 0,
+                    workspace_member: None,
+                    install_path: None,
+                    evidence: vec![ev.clone()],
+                });
+            }
         }
 
         Ok(inventory)
     }
+}
+
+fn read_gleam_direct_deps(root: &Path) -> BTreeSet<String> {
+    let mut direct = BTreeSet::new();
+    let path = root.join("gleam.toml");
+    let Ok(raw) = fs::read_to_string(path) else {
+        return direct;
+    };
+    let Ok(doc) = toml::from_str::<toml::Value>(&raw) else {
+        return direct;
+    };
+    for section in ["dependencies", "dev-dependencies"] {
+        if let Some(tbl) = doc.get(section).and_then(|v| v.as_table()) {
+            for name in tbl.keys() {
+                direct.insert(name.clone());
+            }
+        }
+    }
+    direct
+}
+
+fn read_mix_direct_deps(root: &Path) -> BTreeSet<String> {
+    let mut direct = BTreeSet::new();
+    let path = root.join("mix.exs");
+    let Ok(raw) = fs::read_to_string(path) else {
+        return direct;
+    };
+    // Extract Elixir dep tuples `{:dep_name, ...}` inside `mix.exs`
+    let mut in_deps_fn = false;
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with("defp deps") || t.starts_with("def deps") {
+            in_deps_fn = true;
+            continue;
+        }
+        if in_deps_fn && t == "end" {
+            in_deps_fn = false;
+            continue;
+        }
+        if in_deps_fn
+            && let Some(after) = t.strip_prefix("{:")
+            && let Some((name, _)) = after.split_once(',')
+        {
+            let clean = name.trim();
+            if !clean.is_empty()
+                && clean
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                direct.insert(clean.to_string());
+            }
+        }
+    }
+    direct
+}
+
+/// Parses Erlang `rebar.lock` `{<<"app">>,{pkg,<<"pkg_name">>,<<"ver">>},level}` entries.
+fn parse_rebar_lock_entries(raw: &str) -> Vec<(String, String, u32)> {
+    let mut out = Vec::new();
+    let mut rest = raw;
+    while let Some(idx) = rest.find("{pkg,") {
+        let after = &rest[idx + "{pkg,".len()..];
+        let mut parts = after.split("<<\"");
+        let _ = parts.next();
+        let pkg_name = parts
+            .next()
+            .and_then(|s| s.split("\">>").next())
+            .map(str::to_string);
+        let version = parts
+            .next()
+            .and_then(|s| s.split("\">>").next())
+            .map(str::to_string);
+        if let (Some(name), Some(ver)) = (pkg_name, version) {
+            let level = after
+                .find("},")
+                .and_then(|end| {
+                    let after_brace = &after[end + 2..];
+                    let digits: String = after_brace
+                        .trim_start()
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
+                    digits.parse::<u32>().ok()
+                })
+                .unwrap_or(1);
+            out.push((name, ver, level));
+        }
+        rest = after;
+    }
+    out
 }
 
 pub struct CocoaPodsExtractor;

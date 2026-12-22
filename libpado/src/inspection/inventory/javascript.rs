@@ -3,17 +3,17 @@
 //! Preserves installation paths, aliases (`npm:pkg@ver`), peer/optional/dev scopes,
 //! workspace links, and scoped package PURLs (`%40scope/name`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::inspection::context::{EcosystemId, ProjectContext};
 use crate::inspection::evidence::{EvidenceKind, EvidenceStore};
 use crate::inspection::inventory::{
     ComponentId, DependencyDeclaration, DependencyEdge, DependencyInventory, DependencyScope,
-    ExtractionDiagnostic, ExtractorDescriptor, GitSource, InventoryCompleteness,
-    InventoryExtractor, PackageIdentity, PackageSource, RegistryIdentity, ResolvedComponent,
-    SupportLevel,
+    EcosystemCapabilities, ExtractionDiagnostic, ExtractorDescriptor, GitSource,
+    InventoryCompleteness, InventoryExtractor, PackageIdentity, PackageSource, RegistryIdentity,
+    ResolvedComponent, SupportLevel,
 };
 
 pub struct JavaScriptExtractor;
@@ -41,6 +41,20 @@ impl InventoryExtractor for JavaScriptExtractor {
             SupportLevel::Partial
         } else {
             SupportLevel::None
+        }
+    }
+
+    fn capabilities(&self) -> EcosystemCapabilities {
+        EcosystemCapabilities {
+            recognition: true,
+            declarations: true,
+            resolved_inventory: true,
+            dependency_graph: true,
+            version_comparison: true,
+            update_candidates: true,
+            advisories: true,
+            licensing: true,
+            lifecycle: false,
         }
     }
 
@@ -130,8 +144,10 @@ impl InventoryExtractor for JavaScriptExtractor {
         #[cfg(feature = "inventory")]
         if project.entries.contains("pnpm-lock.yaml") {
             let lock_path = project.root.join("pnpm-lock.yaml");
+            let npmrc = read_npmrc_registries(&project.root);
             parse_pnpm_lockfile(
                 &lock_path,
+                &npmrc,
                 &eco,
                 &root_owner,
                 &direct_names,
@@ -158,8 +174,10 @@ impl InventoryExtractor for JavaScriptExtractor {
         // 4. bun.lock (JSONC text lockfile) or bun.lockb (binary lockfile)
         if project.entries.contains("bun.lock") {
             let lock_path = project.root.join("bun.lock");
+            let npmrc = read_npmrc_registries(&project.root);
             parse_bun_lockfile(
                 &lock_path,
+                &npmrc,
                 &eco,
                 &root_owner,
                 &direct_names,
@@ -479,9 +497,64 @@ fn classify_npm_resolved_url(url: &str) -> PackageSource {
     }
 }
 
+#[derive(Debug, Default)]
+struct NpmrcRegistries {
+    default_registry: Option<String>,
+    scoped_registries: BTreeMap<String, String>,
+}
+
+impl NpmrcRegistries {
+    fn registry_for(&self, pkg_name: &str) -> Option<&str> {
+        if let Some(scope) = pkg_name.split('/').next()
+            && scope.starts_with('@')
+            && let Some(url) = self.scoped_registries.get(scope)
+        {
+            return Some(url.as_str());
+        }
+        self.default_registry.as_deref()
+    }
+}
+
+fn read_npmrc_registries(root: &Path) -> NpmrcRegistries {
+    let mut cfg = NpmrcRegistries::default();
+    let npmrc_path = root.join(".npmrc");
+    let Ok(raw) = fs::read_to_string(npmrc_path) else {
+        return cfg;
+    };
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim().trim_matches('"').trim_matches('\'').to_string();
+        if val.is_empty() {
+            continue;
+        }
+        if key == "registry" {
+            cfg.default_registry = Some(val);
+        } else if let Some(scope) = key.strip_suffix(":registry")
+            && scope.starts_with('@')
+        {
+            cfg.scoped_registries.insert(scope.to_string(), val);
+        }
+    }
+    cfg
+}
+
+fn is_public_npm_registry_url(url: &str) -> bool {
+    let norm = url.trim().trim_end_matches('/');
+    norm.eq_ignore_ascii_case("https://registry.npmjs.org")
+        || norm.eq_ignore_ascii_case("https://registry.yarnpkg.com")
+}
+
 #[cfg(feature = "inventory")]
 fn parse_pnpm_lockfile(
     lock_path: &PathBuf,
+    npmrc: &NpmrcRegistries,
     eco: &EcosystemId,
     root_owner: &ComponentId,
     direct_names: &BTreeSet<String>,
@@ -525,19 +598,56 @@ fn parse_pnpm_lockfile(
             let without_peers = cleaned.split('(').next().unwrap_or(cleaned);
             let (name, version) = split_npm_name_version(without_peers);
             let version = version.map(str::to_string);
-            let checksum = v
-                .get("resolution")
+            let resolution = v.get("resolution");
+            let checksum = resolution
                 .and_then(|r| r.get("integrity"))
                 .and_then(|i| i.as_str())
                 .map(str::to_string);
+            let tarball = resolution
+                .and_then(|r| r.get("tarball"))
+                .and_then(|t| t.as_str());
+            let res_type = resolution
+                .and_then(|r| r.get("type"))
+                .and_then(|t| t.as_str());
+            let res_repo = resolution
+                .and_then(|r| r.get("repo"))
+                .and_then(|t| t.as_str());
+            let res_dir = resolution
+                .and_then(|r| r.get("directory"))
+                .and_then(|t| t.as_str());
+
+            // Require positive provenance evidence: inspect tarball, directory/git type, and .npmrc
+            // before ever attributing a package to the public npm registry.
+            let source = if let Some(tb) = tarball {
+                classify_npm_resolved_url(tb)
+            } else if res_type == Some("directory") || res_dir.is_some() {
+                PackageSource::LocalPath {
+                    path: PathBuf::from(res_dir.unwrap_or(".")),
+                }
+            } else if res_type == Some("git") || res_repo.is_some() {
+                PackageSource::Git(GitSource {
+                    url: res_repo.unwrap_or("").to_string(),
+                    reference: None,
+                    revision: resolution
+                        .and_then(|r| r.get("commit"))
+                        .and_then(|c| c.as_str())
+                        .map(str::to_string),
+                })
+            } else if let Some(configured_reg) = npmrc.registry_for(name) {
+                if is_public_npm_registry_url(configured_reg) && checksum.is_some() {
+                    PackageSource::Registry(RegistryIdentity::public("https://registry.npmjs.org"))
+                } else {
+                    PackageSource::Registry(RegistryIdentity::alternative(configured_reg))
+                }
+            } else {
+                // Without a resolved tarball URL or explicit public registry declaration,
+                // do not assume public registry origin (protects private/scoped packages).
+                PackageSource::Unknown
+            };
+
             let comp_id = ComponentId::new(format!("pnpm:{cleaned}"));
             let is_direct = direct_names.contains(name);
-            let identity = PackageIdentity::new(
-                eco.clone(),
-                name,
-                version,
-                PackageSource::Registry(RegistryIdentity::public("https://registry.npmjs.org")),
-            );
+            let identity = PackageIdentity::new(eco.clone(), name, version, source);
             inventory.components.push(ResolvedComponent {
                 id: comp_id.clone(),
                 package: identity,
@@ -599,11 +709,7 @@ fn parse_yarn_lockfile(
                     .take()
                     .as_deref()
                     .map(classify_npm_resolved_url)
-                    .unwrap_or_else(|| {
-                        PackageSource::Registry(RegistryIdentity::public(
-                            "https://registry.npmjs.org",
-                        ))
-                    });
+                    .unwrap_or(PackageSource::Unknown);
                 let comp_id = ComponentId::new(format!("yarn:{key}"));
                 let is_direct = direct_names.contains(&n);
                 let identity = PackageIdentity::new(eco.clone(), &n, Some(v), source);
@@ -695,6 +801,7 @@ fn parse_yarn_lockfile(
 
 fn parse_bun_lockfile(
     lock_path: &PathBuf,
+    npmrc: &NpmrcRegistries,
     eco: &EcosystemId,
     root_owner: &ComponentId,
     direct_names: &BTreeSet<String>,
@@ -739,15 +846,22 @@ fn parse_bun_lockfile(
                 continue;
             };
             let (name, version) = split_npm_name_version(id_str);
+            let explicit_reg = arr.get(1).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
             let checksum = arr.get(3).and_then(|v| v.as_str()).map(str::to_string);
+            let source = if let Some(reg) = explicit_reg {
+                classify_npm_resolved_url(reg)
+            } else if let Some(configured_reg) = npmrc.registry_for(name) {
+                if is_public_npm_registry_url(configured_reg) {
+                    PackageSource::Registry(RegistryIdentity::public("https://registry.npmjs.org"))
+                } else {
+                    PackageSource::Registry(RegistryIdentity::alternative(configured_reg))
+                }
+            } else {
+                PackageSource::Unknown
+            };
             let comp_id = ComponentId::new(format!("bun:{pkg_key}:{id_str}"));
             let is_direct = direct_names.contains(name);
-            let identity = PackageIdentity::new(
-                eco.clone(),
-                name,
-                version.map(str::to_string),
-                PackageSource::Registry(RegistryIdentity::public("https://registry.npmjs.org")),
-            );
+            let identity = PackageIdentity::new(eco.clone(), name, version.map(str::to_string), source);
             inventory.components.push(ResolvedComponent {
                 id: comp_id.clone(),
                 package: identity,
