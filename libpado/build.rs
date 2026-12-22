@@ -59,10 +59,23 @@ struct RawMatchRule {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum RawManifestPredicate {
-    JsonHas { file: String, path: String },
-    TomlHas { file: String, path: String },
-    TomlEq { file: String, path: String, value: String },
-    YamlHas { file: String, path: String },
+    JsonHas {
+        file: String,
+        path: String,
+    },
+    TomlHas {
+        file: String,
+        path: String,
+    },
+    TomlEq {
+        file: String,
+        path: String,
+        value: String,
+    },
+    YamlHas {
+        file: String,
+        path: String,
+    },
 }
 
 fn validate_id(id: &str) {

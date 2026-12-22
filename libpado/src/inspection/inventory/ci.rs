@@ -74,7 +74,9 @@ impl InventoryExtractor for CiActionsExtractor {
                 let is_yaml = path
                     .extension()
                     .and_then(|e| e.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("yml") || ext.eq_ignore_ascii_case("yaml"));
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("yml") || ext.eq_ignore_ascii_case("yaml")
+                    });
                 if is_yaml && path.is_file() {
                     extract_workflow(&path, &owner, &eco, evidence, &mut inventory);
                 }

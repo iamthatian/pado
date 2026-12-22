@@ -107,7 +107,10 @@ fn all_fixtures() -> Vec<DetectorFixture<'static>> {
             catalog_id: "uv",
             expected_id: "uv",
             category: Ecosystem,
-            positive: &[File("pyproject.toml", "[project]\nname='a'\n"), File("uv.lock", "")],
+            positive: &[
+                File("pyproject.toml", "[project]\nname='a'\n"),
+                File("uv.lock", ""),
+            ],
             negative: &[File("uv.lock", "")],
         },
         DetectorFixture {
@@ -574,7 +577,10 @@ fn all_fixtures() -> Vec<DetectorFixture<'static>> {
             catalog_id: "uv-workspace",
             expected_id: "uv-workspace",
             category: Workspace,
-            positive: &[File("pyproject.toml", "[tool.uv.workspace]\nmembers = [\"a\"]\n")],
+            positive: &[File(
+                "pyproject.toml",
+                "[tool.uv.workspace]\nmembers = [\"a\"]\n",
+            )],
             negative: &[File("pyproject.toml", "[project]\nname = \"a\"\n")],
         },
         DetectorFixture {
@@ -660,7 +666,10 @@ fn all_fixtures() -> Vec<DetectorFixture<'static>> {
             catalog_id: "flutter",
             expected_id: "flutter",
             category: Framework,
-            positive: &[File("pubspec.yaml", "name: app\nflutter:\n  uses-material-design: true\n")],
+            positive: &[File(
+                "pubspec.yaml",
+                "name: app\nflutter:\n  uses-material-design: true\n",
+            )],
             negative: &[File("pubspec.yaml", "name: cli\n")],
         },
         DetectorFixture {
@@ -687,7 +696,10 @@ fn all_fixtures() -> Vec<DetectorFixture<'static>> {
             category: Framework,
             positive: &[
                 Dir("Assets"),
-                File("ProjectSettings/ProjectVersion.txt", "m_EditorVersion: 2022.3"),
+                File(
+                    "ProjectSettings/ProjectVersion.txt",
+                    "m_EditorVersion: 2022.3",
+                ),
             ],
             negative: &[Dir("Assets")],
         },
@@ -993,22 +1005,36 @@ fn user_defined_detectors_support_all_files_and_commands_and_disabling() {
     let res = reg.detect_from_entries(tmp.path(), &entries);
     assert!(res.has_ecosystem("jai"));
     assert!(!res.has_infrastructure("docker"));
-    assert!(reg.find_command_for(tmp.path(), &entries, "build").is_some());
+    assert!(
+        reg.find_command_for(tmp.path(), &entries, "build")
+            .is_some()
+    );
 
     // Negative: only build.jai present -> all_files must NOT match.
     let partial = TempDir::new().unwrap();
     fs::write(partial.path().join("build.jai"), "").unwrap();
     let p_entries = RootEntries::scan(partial.path()).unwrap();
     assert!(!reg.is_project_root(partial.path(), &p_entries, &[]));
-    assert!(!reg.detect_from_entries(partial.path(), &p_entries).has_ecosystem("jai"));
+    assert!(
+        !reg.detect_from_entries(partial.path(), &p_entries)
+            .has_ecosystem("jai")
+    );
 }
 
 #[test]
 fn auxiliary_entries_never_establish_project_root() {
-    for file in [".editorconfig", "Cargo.lock", "package-lock.json", "Dockerfile"] {
+    for file in [
+        ".editorconfig",
+        "Cargo.lock",
+        "package-lock.json",
+        "Dockerfile",
+    ] {
         let tmp = TempDir::new().unwrap();
         fs::write(tmp.path().join(file), "").unwrap();
-        assert!(!is_project_root(tmp.path()), "{file} must not be a root marker");
+        assert!(
+            !is_project_root(tmp.path()),
+            "{file} must not be a root marker"
+        );
         let entries = RootEntries::scan(tmp.path()).unwrap();
         assert!(
             !DetectorRegistry::builtin().is_project_root(tmp.path(), &entries, &[]),
@@ -1027,7 +1053,11 @@ fn level2_task_discovery_parses_package_json_just_taskfile_mise_and_makefile() {
         r#"{"name":"web","scripts":{"dev":"vite","format":"prettier -w ."}}"#,
     )
     .unwrap();
-    fs::write(root.join("justfile"), "ci:\n\tcargo test\n_private:\n\techo skip\n").unwrap();
+    fs::write(
+        root.join("justfile"),
+        "ci:\n\tcargo test\n_private:\n\techo skip\n",
+    )
+    .unwrap();
     fs::write(
         root.join("Taskfile.yml"),
         "version: '3'\ntasks:\n  release:\n    cmds:\n      - echo rel\n",

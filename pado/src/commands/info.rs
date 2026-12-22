@@ -21,7 +21,9 @@ pub fn run_type() -> Result<()> {
     );
 
     if project_types.is_empty() {
-        let det = config.detector_registry().detect_from_entries(&root, &entries);
+        let det = config
+            .detector_registry()
+            .detect_from_entries(&root, &entries);
         let ids = det.all_ids();
         if ids.is_empty() {
             println!("unknown");
@@ -125,17 +127,15 @@ pub fn run_detect(
             kind: k.as_str().to_string(),
         })
         .or_else(|| {
-            det.workspaces.first().map(|w| WorkspaceSummary {
-                kind: w.clone(),
-            })
+            det.workspaces
+                .first()
+                .map(|w| WorkspaceSummary { kind: w.clone() })
         });
 
     let record = DetectRecord {
         schema_version: OUTPUT_SCHEMA_VERSION,
         root: root.to_string_lossy().into_owned(),
-        package_root: roots
-            .package_root
-            .map(|p| p.to_string_lossy().into_owned()),
+        package_root: roots.package_root.map(|p| p.to_string_lossy().into_owned()),
         workspace_root: roots
             .workspace_root
             .map(|p| p.to_string_lossy().into_owned()),
@@ -219,11 +219,7 @@ struct DetectorTypeRecord {
     source: String,
 }
 
-pub fn run_types(
-    category: Option<String>,
-    format: Option<OutputFormat>,
-    json: bool,
-) -> Result<()> {
+pub fn run_types(category: Option<String>, format: Option<OutputFormat>, json: bool) -> Result<()> {
     let fmt = resolve_output_format(format, json, false, false)?;
     if matches!(fmt, OutputFormat::Path) {
         bail!("--format path is not supported for 'pado types'");
@@ -385,14 +381,14 @@ pub fn run_inspect(
         &config.project_types,
         project_cfg.as_ref().and_then(|c| c.language.as_deref()),
     );
-    let det = config.detector_registry().detect_from_entries(&root, &entries);
+    let det = config
+        .detector_registry()
+        .detect_from_entries(&root, &entries);
 
     let record = InspectRecord {
         schema_version: OUTPUT_SCHEMA_VERSION,
         root: info.root.to_string_lossy().into_owned(),
-        package_root: roots
-            .package_root
-            .map(|p| p.to_string_lossy().into_owned()),
+        package_root: roots.package_root.map(|p| p.to_string_lossy().into_owned()),
         workspace_root: roots
             .workspace_root
             .map(|p| p.to_string_lossy().into_owned()),

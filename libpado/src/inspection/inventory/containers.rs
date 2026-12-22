@@ -95,14 +95,8 @@ impl InventoryExtractor for ContainerExtractor {
             extract_devcontainer(&devcontainer, &owner, &eco, evidence, &mut inventory);
         }
 
-        if inventory
-            .components
-            .iter()
-            .any(|c| c.checksum.is_some())
-            && inventory
-                .components
-                .iter()
-                .all(|c| c.checksum.is_some())
+        if inventory.components.iter().any(|c| c.checksum.is_some())
+            && inventory.components.iter().all(|c| c.checksum.is_some())
         {
             inventory.completeness = InventoryCompleteness::Resolved;
         }
@@ -306,10 +300,7 @@ fn record_image(
     let comp_id = ComponentId::new(format!(
         "container:{}@{}",
         name,
-        digest
-            .as_deref()
-            .or(tag.as_deref())
-            .unwrap_or("untagged")
+        digest.as_deref().or(tag.as_deref()).unwrap_or("untagged")
     ));
 
     inventory.declarations.push(DependencyDeclaration {

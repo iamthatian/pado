@@ -419,7 +419,12 @@ fn test_is_project_root_directory_and_nested_markers() {
             "auxiliary directory {aux_dir} must not establish a project root"
         );
     }
-    for aux_file in [".editorconfig", "Cargo.lock", "package-lock.json", "yarn.lock"] {
+    for aux_file in [
+        ".editorconfig",
+        "Cargo.lock",
+        "package-lock.json",
+        "yarn.lock",
+    ] {
         let aux = TempDir::new().unwrap();
         fs::write(aux.path().join(aux_file), "").unwrap();
         assert!(

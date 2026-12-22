@@ -2,7 +2,7 @@
 
 use libpado::inspection::{
     ComponentKind, DependencyInventory, InventoryCompleteness, builtin_extractors,
-    evidence::EvidenceStore, extract_project_inventory, context::ProjectContext,
+    context::ProjectContext, evidence::EvidenceStore, extract_project_inventory,
 };
 use std::fs;
 use tempfile::TempDir;
@@ -49,8 +49,16 @@ FROM scratch
     assert!(!names.contains(&"builder"));
     assert!(!names.contains(&"scratch"));
     assert!(images.iter().all(|c| c.package.purl.is_none()));
-    assert!(inv.diagnostics.iter().any(|d| d.rule_id == "container.unpinned"));
-    assert!(inv.diagnostics.iter().any(|d| d.rule_id == "container.unresolved_arg"));
+    assert!(
+        inv.diagnostics
+            .iter()
+            .any(|d| d.rule_id == "container.unpinned")
+    );
+    assert!(
+        inv.diagnostics
+            .iter()
+            .any(|d| d.rule_id == "container.unresolved_arg")
+    );
 }
 
 #[test]
@@ -84,8 +92,16 @@ steps:
 
     let actions = inv.components_of_kind(&ComponentKind::CiAction);
     assert_eq!(actions.len(), 3);
-    assert!(actions.iter().any(|a| a.package.name == "actions/checkout" && a.checksum.is_some()));
-    assert!(inv.diagnostics.iter().any(|d| d.rule_id == "ci.unpinned_action"));
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.package.name == "actions/checkout" && a.checksum.is_some())
+    );
+    assert!(
+        inv.diagnostics
+            .iter()
+            .any(|d| d.rule_id == "ci.unpinned_action")
+    );
 
     let repos = inv.components_of_kind(&ComponentKind::GitRepository);
     assert_eq!(repos.len(), 1);
@@ -122,14 +138,24 @@ replace example.com/local => ../local
     let inv = extract_project_inventory(&ctx, &mut ev);
 
     assert_eq!(inv.components.len(), 2);
-    assert!(inv.components.iter().all(|c| c.package.name != "example.com/old"));
-    assert!(inv.components.iter().all(|c| !c.package.source.is_public_registry()));
+    assert!(
+        inv.components
+            .iter()
+            .all(|c| c.package.name != "example.com/old")
+    );
+    assert!(
+        inv.components
+            .iter()
+            .all(|c| !c.package.source.is_public_registry())
+    );
 }
 
 #[test]
 fn swift_xcode_resolved_and_revision_pin_diagnostic() {
     let tmp = TempDir::new().unwrap();
-    let spm_dir = tmp.path().join("App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm");
+    let spm_dir = tmp
+        .path()
+        .join("App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm");
     fs::create_dir_all(&spm_dir).unwrap();
     fs::write(
         spm_dir.join("Package.resolved"),
@@ -151,7 +177,11 @@ fn swift_xcode_resolved_and_revision_pin_diagnostic() {
     let inv = extract_project_inventory(&ctx, &mut ev);
     assert_eq!(inv.components.len(), 1);
     assert_eq!(inv.components[0].package.name, "my-lib");
-    assert!(inv.diagnostics.iter().any(|d| d.rule_id == "swift.revision_pin"));
+    assert!(
+        inv.diagnostics
+            .iter()
+            .any(|d| d.rule_id == "swift.revision_pin")
+    );
 }
 
 #[test]
@@ -170,7 +200,11 @@ fn python_pylock_and_bun_lockb_diagnostic() {
     let inv = extract_project_inventory(&ctx, &mut ev);
 
     assert!(inv.components.iter().any(|c| c.package.name == "requests" && c.package.version.as_deref() == Some("2.32.3")));
-    assert!(inv.diagnostics.iter().any(|d| d.rule_id == "lockfile.unsupported_format"));
+    assert!(
+        inv.diagnostics
+            .iter()
+            .any(|d| d.rule_id == "lockfile.unsupported_format")
+    );
 }
 
 #[test]
@@ -182,7 +216,10 @@ fn high_priority_ecosystem_extractors_work() {
         r#"{"version":1,"dependencies":{"net8.0":{"Newtonsoft.Json":{"type":"Direct","resolved":"13.0.3","contentHash":"abc"}}}}"#,
     )
     .unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.completeness, InventoryCompleteness::Resolved);
     assert_eq!(inv.components[0].package.name, "Newtonsoft.Json");
 
@@ -193,64 +230,127 @@ fn high_priority_ecosystem_extractors_work() {
         "<project><dependencies><dependency>\n<groupId>org.slf4j</groupId>\n<artifactId>slf4j-api</artifactId>\n<version>2.0.16</version>\n</dependency></dependencies></project>",
     )
     .unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.completeness, InventoryCompleteness::Declared);
     assert_eq!(inv.declarations[0].package.name, "org.slf4j:slf4j-api");
 
     // Gradle
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("gradle.lockfile"), "org.junit.jupiter:junit-jupiter:5.11.0=test\n").unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
-    assert_eq!(inv.components[0].package.name, "org.junit.jupiter:junit-jupiter");
+    fs::write(
+        tmp.path().join("gradle.lockfile"),
+        "org.junit.jupiter:junit-jupiter:5.11.0=test\n",
+    )
+    .unwrap();
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
+    assert_eq!(
+        inv.components[0].package.name,
+        "org.junit.jupiter:junit-jupiter"
+    );
 
     // Ruby
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("Gemfile.lock"), "GEM\n  specs:\n    rack (3.1.8)\n").unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    fs::write(
+        tmp.path().join("Gemfile.lock"),
+        "GEM\n  specs:\n    rack (3.1.8)\n",
+    )
+    .unwrap();
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.components[0].package.name, "rack");
 
     // PHP
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("composer.lock"), r#"{"packages":[{"name":"monolog/monolog","version":"v3.7.0","dist":{"shasum":"xyz"}}]}"#).unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    fs::write(
+        tmp.path().join("composer.lock"),
+        r#"{"packages":[{"name":"monolog/monolog","version":"v3.7.0","dist":{"shasum":"xyz"}}]}"#,
+    )
+    .unwrap();
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.components[0].package.version.as_deref(), Some("3.7.0"));
 
     // Dart
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("pubspec.lock"), "packages:\n  http:\n    dependency: \"direct main\"\n    version: \"1.2.2\"\n").unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    fs::write(
+        tmp.path().join("pubspec.lock"),
+        "packages:\n  http:\n    dependency: \"direct main\"\n    version: \"1.2.2\"\n",
+    )
+    .unwrap();
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.components[0].package.name, "http");
 
     // BEAM / Elixir
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("mix.lock"), "%{\n  \"jason\": {:hex, :jason, \"1.4.4\", \"abc\", [:mix], [], \"hexpm\", \"def\"},\n}\n").unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    fs::write(
+        tmp.path().join("mix.lock"),
+        "%{\n  \"jason\": {:hex, :jason, \"1.4.4\", \"abc\", [:mix], [], \"hexpm\", \"def\"},\n}\n",
+    )
+    .unwrap();
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.components[0].package.name, "jason");
 
     // CocoaPods
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("Podfile.lock"), "PODS:\n  - Alamofire (5.9.1)\n").unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    fs::write(
+        tmp.path().join("Podfile.lock"),
+        "PODS:\n  - Alamofire (5.9.1)\n",
+    )
+    .unwrap();
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.components[0].package.name, "Alamofire");
 
     // Deno
     let tmp = TempDir::new().unwrap();
-    fs::write(tmp.path().join("deno.lock"), r#"{"version":"4","jsr":{"@std/path@1.0.8":{"integrity":"sha256-abc"}}}"#).unwrap();
-    let inv = extract_project_inventory(&ProjectContext::discover(tmp.path()).unwrap(), &mut EvidenceStore::new());
+    fs::write(
+        tmp.path().join("deno.lock"),
+        r#"{"version":"4","jsr":{"@std/path@1.0.8":{"integrity":"sha256-abc"}}}"#,
+    )
+    .unwrap();
+    let inv = extract_project_inventory(
+        &ProjectContext::discover(tmp.path()).unwrap(),
+        &mut EvidenceStore::new(),
+    );
     assert_eq!(inv.components[0].package.name, "@std/path");
 }
 
 #[test]
 fn merge_adopts_other_completeness_when_empty_and_capabilities_are_honest() {
     let mut base = DependencyInventory::default();
-    let mut other = DependencyInventory::default();
-    other.completeness = InventoryCompleteness::Resolved;
+    let other = DependencyInventory {
+        completeness: InventoryCompleteness::Resolved,
+        ..Default::default()
+    };
     base.merge(other);
     assert_eq!(base.completeness, InventoryCompleteness::Resolved);
 
     let extractors = builtin_extractors();
-    let maven = extractors.iter().find(|e| e.descriptor().id == "maven-native").unwrap();
+    let maven = extractors
+        .iter()
+        .find(|e| e.descriptor().id == "maven-native")
+        .unwrap();
     assert!(!maven.capabilities().resolved_inventory);
-    let containers = extractors.iter().find(|e| e.descriptor().id == "containers-native").unwrap();
+    let containers = extractors
+        .iter()
+        .find(|e| e.descriptor().id == "containers-native")
+        .unwrap();
     assert!(!containers.capabilities().resolved_inventory);
 }

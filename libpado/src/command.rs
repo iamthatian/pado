@@ -12,7 +12,9 @@ use crate::config::ProjectConfig;
 #[cfg(feature = "config")]
 use crate::error::PadoError;
 #[cfg(feature = "config")]
-use crate::project::{CustomProjectTypeRule, DetectorCommand, DetectorRegistry, detect_project_type_names};
+use crate::project::{
+    CustomProjectTypeRule, DetectorCommand, DetectorRegistry, detect_project_type_names,
+};
 use crate::project::{MAX_MANIFEST_BYTES, RootEntries};
 #[cfg(feature = "config")]
 use std::collections::BTreeMap;
@@ -412,7 +414,12 @@ pub fn discover_tasks(root: &Path, entries: &RootEntries) -> Vec<CommandSpec> {
     }
 
     // 3. Taskfile.yml / Taskfile.yaml
-    for candidate in ["Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml"] {
+    for candidate in [
+        "Taskfile.yml",
+        "Taskfile.yaml",
+        "taskfile.yml",
+        "taskfile.yaml",
+    ] {
         if entries.contains_file(candidate) {
             let tf_path = root.join(candidate);
             if let Some(content) = read_bounded(&tf_path) {
@@ -769,10 +776,7 @@ fn extract_makefile_targets(content: &str) -> Vec<String> {
             continue;
         }
         let target = lhs.trim();
-        if target.is_empty()
-            || target.contains('%')
-            || target.contains('$')
-            || target.contains(' ')
+        if target.is_empty() || target.contains('%') || target.contains('$') || target.contains(' ')
         {
             continue;
         }

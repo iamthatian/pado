@@ -188,7 +188,12 @@ fn test_exec_all_tags_dry_run_argv_safety_dedup_and_exit_code() {
         .unwrap();
     {
         use std::io::Write;
-        clear_child.stdin.as_mut().unwrap().write_all(b"n\n").unwrap();
+        clear_child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"n\n")
+            .unwrap();
     }
     let clear_abort = clear_child.wait_with_output().unwrap();
     assert!(clear_abort.status.success());

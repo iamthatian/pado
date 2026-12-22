@@ -805,7 +805,8 @@ mod tests {
 
     #[test]
     fn json_has_key_ignores_strings_and_null() {
-        let pkg_false = r#"{ "name": "demo", "description": "supports \"workspaces\" conceptually" }"#;
+        let pkg_false =
+            r#"{ "name": "demo", "description": "supports \"workspaces\" conceptually" }"#;
         assert!(!json_has_key_path(pkg_false, "workspaces"));
 
         let pkg_null = r#"{ "name": "demo", "workspaces": null }"#;

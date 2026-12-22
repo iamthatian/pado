@@ -67,14 +67,9 @@ impl InventoryExtractor for GoExtractor {
             return Ok(inventory);
         }
 
-        let raw = fs::read_to_string(&go_mod_path)
-            .map_err(|e| format!("failed to read go.mod: {e}"))?;
-        let ev = evidence.add(
-            EvidenceKind::Manifest {
-                path: go_mod_path,
-            },
-            None,
-        );
+        let raw =
+            fs::read_to_string(&go_mod_path).map_err(|e| format!("failed to read go.mod: {e}"))?;
+        let ev = evidence.add(EvidenceKind::Manifest { path: go_mod_path }, None);
 
         let mut module_name = project.name.clone();
         let mut in_require_block = false;

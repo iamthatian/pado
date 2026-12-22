@@ -133,9 +133,10 @@ pub fn route_metadata_provider(
             {
                 return MetadataProviderRoute::DepsDev;
             }
-            if let Some(native) =
-                registries::NativeRegistry::for_ecosystem(&component.package.ecosystem, registry_url)
-                && policy.provider_enabled(native.config_key())
+            if let Some(native) = registries::NativeRegistry::for_ecosystem(
+                &component.package.ecosystem,
+                registry_url,
+            ) && policy.provider_enabled(native.config_key())
             {
                 return MetadataProviderRoute::NativeRegistry(native);
             }
@@ -273,7 +274,10 @@ impl<'a> ProviderRuntime<'a> {
             }
             return Err((
                 ExecutionStatus::Unavailable,
-                format!("provider {} is in rate-limit backoff until {}", key.provider, retry_after),
+                format!(
+                    "provider {} is in rate-limit backoff until {}",
+                    key.provider, retry_after
+                ),
             ));
         }
 
@@ -318,8 +322,11 @@ impl<'a> ProviderRuntime<'a> {
                 } = &err
                 {
                     let secs = retry_after_secs.unwrap_or(60) as i64;
-                    self.cache
-                        .set_backoff(&key.provider, &key.capability, now + Duration::seconds(secs));
+                    self.cache.set_backoff(
+                        &key.provider,
+                        &key.capability,
+                        now + Duration::seconds(secs),
+                    );
                 }
 
                 if let Some(entry) = cached

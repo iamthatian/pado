@@ -38,7 +38,11 @@ fn test_pado_health_deps_toolchains_audit_and_exit_codes() {
         .args(["health", "--local", "--json"])
         .output()
         .unwrap();
-    assert!(health_out.status.success(), "stderr: {}", String::from_utf8_lossy(&health_out.stderr));
+    assert!(
+        health_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&health_out.stderr)
+    );
     let parsed: serde_json::Value = serde_json::from_slice(&health_out.stdout).unwrap();
     assert_eq!(parsed["schema_version"], 1);
     assert_eq!(parsed["project"]["name"], "sample-rs");

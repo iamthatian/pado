@@ -64,7 +64,8 @@ impl InventoryExtractor for VcpkgExtractor {
         if !path.is_file() {
             return Ok(inventory);
         }
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read vcpkg.json: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read vcpkg.json: {e}"))?;
         let doc: serde_json::Value =
             serde_json::from_str(&raw).map_err(|e| format!("invalid vcpkg.json: {e}"))?;
         let ev = evidence.add(EvidenceKind::Manifest { path }, None);

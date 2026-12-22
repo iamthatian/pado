@@ -43,10 +43,9 @@ impl PackageUrl {
                 None => (None, name.to_string()),
             },
             "composer" => match name.split_once('/') {
-                Some((vendor, pkg)) => (
-                    Some(vendor.to_ascii_lowercase()),
-                    pkg.to_ascii_lowercase(),
-                ),
+                Some((vendor, pkg)) => {
+                    (Some(vendor.to_ascii_lowercase()), pkg.to_ascii_lowercase())
+                }
                 None => (None, name.to_ascii_lowercase()),
             },
             "golang" => match name.rsplit_once('/') {
@@ -495,9 +494,10 @@ impl DependencyInventory {
                 let current = *chain.last().unwrap();
                 let parents = reverse.get(current);
                 let is_root = parents.is_none_or(|p| p.is_empty())
-                    || self.components.iter().any(|c| {
-                        &c.id == current && c.package.source == PackageSource::Workspace
-                    });
+                    || self
+                        .components
+                        .iter()
+                        .any(|c| &c.id == current && c.package.source == PackageSource::Workspace);
 
                 if is_root || chain.len() >= 12 {
                     let mut forward: Vec<String> =

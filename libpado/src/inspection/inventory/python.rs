@@ -95,9 +95,13 @@ impl InventoryExtractor for PythonExtractor {
                         .and_then(|d| d.as_array())
                     {
                         for item in deps.iter().filter_map(|v| v.as_str()) {
-                            if let Some(decl) =
-                                parse_pep508_requirement(item, &owner, &eco, DependencyScope::Runtime, &ev)
-                            {
+                            if let Some(decl) = parse_pep508_requirement(
+                                item,
+                                &owner,
+                                &eco,
+                                DependencyScope::Runtime,
+                                &ev,
+                            ) {
                                 direct_names.insert(normalize_pypi_name(&decl.package.name));
                                 inventory.declarations.push(decl);
                             }
@@ -119,7 +123,8 @@ impl InventoryExtractor for PythonExtractor {
                                         DependencyScope::Optional,
                                         &ev,
                                     ) {
-                                        direct_names.insert(normalize_pypi_name(&decl.package.name));
+                                        direct_names
+                                            .insert(normalize_pypi_name(&decl.package.name));
                                         inventory.declarations.push(decl);
                                     }
                                 }
@@ -137,10 +142,11 @@ impl InventoryExtractor for PythonExtractor {
                             if name.eq_ignore_ascii_case("python") {
                                 continue;
                             }
-                            let req = val
-                                .as_str()
-                                .map(str::to_string)
-                                .or_else(|| val.get("version").and_then(|v| v.as_str()).map(str::to_string));
+                            let req = val.as_str().map(str::to_string).or_else(|| {
+                                val.get("version")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string)
+                            });
                             direct_names.insert(normalize_pypi_name(name));
                             inventory.declarations.push(DependencyDeclaration {
                                 owner: owner.clone(),
@@ -205,7 +211,8 @@ impl InventoryExtractor for PythonExtractor {
                         .map(str::trim)
                         .filter(|v| !v.is_empty() && !v.contains(','))
                     {
-                        let comp_id = ComponentId::new(format!("pypi:{}@{pinned}", decl.package.name));
+                        let comp_id =
+                            ComponentId::new(format!("pypi:{}@{pinned}", decl.package.name));
                         inventory.components.push(ResolvedComponent {
                             id: comp_id.clone(),
                             package: PackageIdentity::new(
@@ -232,7 +239,11 @@ impl InventoryExtractor for PythonExtractor {
                     inventory.declarations.push(decl);
                 }
             }
-            if count > 0 && all_pinned && !project.entries.contains("uv.lock") && !project.entries.contains("poetry.lock") {
+            if count > 0
+                && all_pinned
+                && !project.entries.contains("uv.lock")
+                && !project.entries.contains("poetry.lock")
+            {
                 inventory.completeness = InventoryCompleteness::Resolved;
             }
         }

@@ -51,8 +51,8 @@ pub mod vcs;
 
 pub use build::BuildSystem;
 pub use command::{
-    CommandAction, CommandOrigin, CommandSpec, Invocation, discover_tasks,
-    resolve_builtin_command, resolve_builtin_command_for,
+    CommandAction, CommandOrigin, CommandSpec, Invocation, discover_tasks, resolve_builtin_command,
+    resolve_builtin_command_for,
 };
 #[cfg(feature = "config")]
 pub use command::{

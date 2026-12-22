@@ -147,7 +147,9 @@ pub fn query_batch_purls(
             overall_status = ExecutionStatus::Partial;
             overall_message = Some("some packages not in OSV cache (--offline)".to_string());
         } else if runtime.mode.is_dry_run() {
-            let base = base_url.unwrap_or(DEFAULT_OSV_BASE_URL).trim_end_matches('/');
+            let base = base_url
+                .unwrap_or(DEFAULT_OSV_BASE_URL)
+                .trim_end_matches('/');
             runtime.planned.push(PlannedOperation {
                 provider: "osv".to_string(),
                 action: "POST".to_string(),
@@ -158,7 +160,9 @@ pub fn query_batch_purls(
             overall_status = ExecutionStatus::Disabled;
             overall_message = Some("dry-run: batch query planned only".to_string());
         } else {
-            let base = base_url.unwrap_or(DEFAULT_OSV_BASE_URL).trim_end_matches('/');
+            let base = base_url
+                .unwrap_or(DEFAULT_OSV_BASE_URL)
+                .trim_end_matches('/');
             let url = format!("{base}/v1/querybatch");
 
             for chunk in pending_purls.chunks(100) {
@@ -167,8 +171,8 @@ pub fn query_batch_purls(
                     .map(|p| serde_json::json!({ "package": { "purl": p } }))
                     .collect();
                 let body = serde_json::json!({ "queries": queries }).to_string();
-                let req = HttpRequest::post_json(&url, body)
-                    .with_timeout(runtime.request_timeout_secs);
+                let req =
+                    HttpRequest::post_json(&url, body).with_timeout(runtime.request_timeout_secs);
 
                 runtime.requests_made += 1;
                 match runtime.transport.send(&req) {
@@ -284,7 +288,9 @@ pub fn query_batch_purls(
         .flat_map(|v| v.iter().cloned())
         .collect();
 
-    let base = base_url.unwrap_or(DEFAULT_OSV_BASE_URL).trim_end_matches('/');
+    let base = base_url
+        .unwrap_or(DEFAULT_OSV_BASE_URL)
+        .trim_end_matches('/');
     for adv_id in unique_ids {
         let url = format!("{base}/v1/vulns/{}", encode_path_segment(&adv_id));
         let key = CacheKey::public("osv", "advisory", &adv_id);
@@ -332,8 +338,8 @@ pub fn deduplicate_advisories(advisories: &mut Vec<NormalizedAdvisory>) {
     let mut deduped: Vec<NormalizedAdvisory> = Vec::with_capacity(advisories.len());
 
     for adv in advisories.drain(..) {
-        let already_seen = seen_ids.contains(&adv.id)
-            || adv.aliases.iter().any(|a| seen_ids.contains(a));
+        let already_seen =
+            seen_ids.contains(&adv.id) || adv.aliases.iter().any(|a| seen_ids.contains(a));
         if already_seen {
             continue;
         }

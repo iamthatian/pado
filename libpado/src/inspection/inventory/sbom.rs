@@ -275,7 +275,8 @@ pub fn export_cyclonedx(project_name: &str, inventory: &DependencyInventory) -> 
         })
         .collect();
 
-    let mut dep_map: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    let mut dep_map: std::collections::BTreeMap<&str, Vec<&str>> =
+        std::collections::BTreeMap::new();
     for edge in &inventory.edges {
         dep_map
             .entry(edge.from.0.as_str())

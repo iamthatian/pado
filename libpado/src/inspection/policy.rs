@@ -214,7 +214,10 @@ impl LicensePolicy {
     /// - For `A AND B`: allowed only if BOTH branches are allowed; denied if EITHER branch is denied.
     pub fn evaluate(&self, expr_str: &str) -> LicenseEvaluation {
         let trimmed = expr_str.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("NONE") || trimmed.eq_ignore_ascii_case("NOASSERTION") {
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("NONE")
+            || trimmed.eq_ignore_ascii_case("NOASSERTION")
+        {
             return LicenseEvaluation::Unknown {
                 reason: "license is unspecified or NOASSERTION".to_string(),
             };
@@ -265,9 +268,8 @@ impl LicensePolicy {
 
         // Check allowlist if configured.
         if !self.allow.is_empty() {
-            let allowed = expr.evaluate(|req| {
-                matches_list(req, &self.allow) && !matches_list(req, &self.deny)
-            });
+            let allowed = expr
+                .evaluate(|req| matches_list(req, &self.allow) && !matches_list(req, &self.deny));
             if !allowed {
                 let unmatched: Vec<String> = expr
                     .requirements()

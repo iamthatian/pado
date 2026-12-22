@@ -72,11 +72,19 @@ pub fn parse_epss_response(raw_json: &str) -> Result<BTreeMap<String, EpssScore>
             };
             let epss = item
                 .get("epss")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
+                .and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .or_else(|| v.as_f64())
+                })
                 .unwrap_or(0.0);
             let percentile = item
                 .get("percentile")
-                .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
+                .and_then(|v| {
+                    v.as_str()
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .or_else(|| v.as_f64())
+                })
                 .unwrap_or(0.0);
             let key = cve.to_ascii_uppercase();
             out.insert(

@@ -6,9 +6,7 @@
 
 use anyhow::{Context, Result};
 use libpado::RootEntries;
-use libpado::inspection::{
-    EvidenceStore, ProjectContext, extract_project_inventory,
-};
+use libpado::inspection::{EvidenceStore, ProjectContext, extract_project_inventory};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

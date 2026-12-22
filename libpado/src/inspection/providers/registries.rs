@@ -188,7 +188,10 @@ pub fn parse_registry_payload(
         NativeRegistry::CratesIo => {
             let krate = json.get("crate");
             let latest_version = krate
-                .and_then(|c| c.get("max_stable_version").or_else(|| c.get("newest_version")))
+                .and_then(|c| {
+                    c.get("max_stable_version")
+                        .or_else(|| c.get("newest_version"))
+                })
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
             let mut versions: Vec<String> = json
@@ -496,8 +499,12 @@ pub fn fetch_oci_tags(
         format!("{registry_host}/{repository}"),
     );
     let outcome = runtime.get_cached(&key, &url, &BTreeMap::new(), ttl_secs)?;
-    let doc: serde_json::Value = serde_json::from_str(&outcome.payload)
-        .map_err(|e| (ExecutionStatus::Failed, format!("invalid OCI tags JSON: {e}")))?;
+    let doc: serde_json::Value = serde_json::from_str(&outcome.payload).map_err(|e| {
+        (
+            ExecutionStatus::Failed,
+            format!("invalid OCI tags JSON: {e}"),
+        )
+    })?;
     let tags: Vec<String> = doc
         .get("tags")
         .and_then(|v| v.as_array())

@@ -51,7 +51,11 @@ fn test_padofetch_status_single_and_multi_project_json() {
     assert_eq!(rows[0]["status"], "Clean");
 
     // Modify tracked file -> status becomes Modified.
-    fs::write(repo.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.2.0\"\n").unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.2.0\"\n",
+    )
+    .unwrap();
     let dirty = run_padofetch(&["--json", "status"], &repo, &data);
     assert!(dirty.status.success(), "{:?}", dirty);
     let dirty_rows: Vec<serde_json::Value> = serde_json::from_slice(&dirty.stdout).unwrap();

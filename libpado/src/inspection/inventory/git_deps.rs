@@ -61,7 +61,8 @@ impl InventoryExtractor for GitModulesExtractor {
         if !path.is_file() {
             return Ok(inventory);
         }
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read .gitmodules: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read .gitmodules: {e}"))?;
         let ev = evidence.add(EvidenceKind::Manifest { path }, None);
 
         let mut name: Option<String> = None;

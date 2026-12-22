@@ -44,7 +44,9 @@ pub fn fetch_package_versions(
         ));
     };
 
-    let base = base_url.unwrap_or(DEFAULT_DEPS_DEV_BASE_URL).trim_end_matches('/');
+    let base = base_url
+        .unwrap_or(DEFAULT_DEPS_DEV_BASE_URL)
+        .trim_end_matches('/');
     let encoded_name = encode_path_segment(name);
     let url = format!("{base}/v3/systems/{system}/packages/{encoded_name}");
     let key = CacheKey::public(
@@ -54,8 +56,12 @@ pub fn fetch_package_versions(
     );
 
     let outcome = runtime.get_cached(&key, &url, &BTreeMap::new(), ttl_secs)?;
-    let doc: serde_json::Value = serde_json::from_str(&outcome.payload)
-        .map_err(|e| (ExecutionStatus::Failed, format!("malformed deps.dev JSON: {e}")))?;
+    let doc: serde_json::Value = serde_json::from_str(&outcome.payload).map_err(|e| {
+        (
+            ExecutionStatus::Failed,
+            format!("malformed deps.dev JSON: {e}"),
+        )
+    })?;
 
     let mut versions = Vec::new();
     let mut default_version = None;
@@ -97,7 +103,9 @@ pub fn fetch_version_metadata(
         ));
     };
 
-    let base = base_url.unwrap_or(DEFAULT_DEPS_DEV_BASE_URL).trim_end_matches('/');
+    let base = base_url
+        .unwrap_or(DEFAULT_DEPS_DEV_BASE_URL)
+        .trim_end_matches('/');
     let encoded_name = encode_path_segment(name);
     let encoded_ver = encode_path_segment(version);
     let url = format!("{base}/v3/systems/{system}/packages/{encoded_name}/versions/{encoded_ver}");
@@ -108,8 +116,12 @@ pub fn fetch_version_metadata(
     );
 
     let outcome = runtime.get_cached(&key, &url, &BTreeMap::new(), ttl_secs)?;
-    let doc: serde_json::Value = serde_json::from_str(&outcome.payload)
-        .map_err(|e| (ExecutionStatus::Failed, format!("malformed deps.dev JSON: {e}")))?;
+    let doc: serde_json::Value = serde_json::from_str(&outcome.payload).map_err(|e| {
+        (
+            ExecutionStatus::Failed,
+            format!("malformed deps.dev JSON: {e}"),
+        )
+    })?;
 
     let licenses: Vec<String> = doc
         .get("licenses")

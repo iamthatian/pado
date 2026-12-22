@@ -70,10 +70,16 @@ pub struct HttpResponse {
 pub enum TransportError {
     BlockedUrl(String),
     Unauthorized(String),
-    RateLimited { retry_after_secs: Option<u64>, message: String },
+    RateLimited {
+        retry_after_secs: Option<u64>,
+        message: String,
+    },
     Timeout(String),
     Unavailable(String),
-    HttpStatus { status: u16, message: String },
+    HttpStatus {
+        status: u16,
+        message: String,
+    },
 }
 
 impl std::fmt::Display for TransportError {
@@ -291,14 +297,6 @@ pub fn redact_url(raw: &str) -> String {
                     }
                 })
                 .collect();
-            let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-            for (k, v) in &pairs {
-                if v == "<redacted>" {
-                    serializer.append_pair(k, v);
-                } else {
-                    serializer.append_pair(k, v);
-                }
-            }
             let encoded = pairs
                 .into_iter()
                 .map(|(k, v)| format!("{k}={v}"))
@@ -440,7 +438,10 @@ impl HttpTransport for UreqTransport {
                         else {
                             return Err(TransportError::HttpStatus {
                                 status,
-                                message: format!("redirect missing Location for {}", redact_url(url_str)),
+                                message: format!(
+                                    "redirect missing Location for {}",
+                                    redact_url(url_str)
+                                ),
                             });
                         };
                         let resolved_next = current_url.join(&loc).map_err(|e| {
@@ -453,7 +454,7 @@ impl HttpTransport for UreqTransport {
                         if !same_origin(&current_url, &validated_next) {
                             strip_sensitive_headers(&mut current_headers);
                         }
-                        if matches!(status, 301 | 302 | 303) && current_method == HttpMethod::Post {
+                        if matches!(status, 301..=303) && current_method == HttpMethod::Post {
                             current_method = HttpMethod::Get;
                             current_body = None;
                         }

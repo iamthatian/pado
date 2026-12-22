@@ -58,7 +58,8 @@ impl InventoryExtractor for RubyExtractor {
             ..Default::default()
         };
         let path = project.root.join("Gemfile.lock");
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read Gemfile.lock: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read Gemfile.lock: {e}"))?;
         let ev = evidence.add(
             EvidenceKind::Lockfile {
                 path,
@@ -303,7 +304,8 @@ impl InventoryExtractor for DartExtractor {
             ..Default::default()
         };
         let path = project.root.join("pubspec.lock");
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read pubspec.lock: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read pubspec.lock: {e}"))?;
         let ev = evidence.add(
             EvidenceKind::Lockfile {
                 path,
@@ -448,12 +450,12 @@ impl InventoryExtractor for BeamExtractor {
                     .and_then(|v| v.as_str())
                     .map(str::to_string);
                 let source = match pkg.get("source").and_then(|v| v.as_str()) {
-                    Some("hex") => PackageSource::Registry(RegistryIdentity::public("https://hex.pm")),
+                    Some("hex") => {
+                        PackageSource::Registry(RegistryIdentity::public("https://hex.pm"))
+                    }
                     Some("local") => PackageSource::LocalPath {
                         path: std::path::PathBuf::from(
-                            pkg.get("path")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("."),
+                            pkg.get("path").and_then(|v| v.as_str()).unwrap_or("."),
                         ),
                     },
                     _ => PackageSource::Unknown,
@@ -600,11 +602,7 @@ fn read_mix_direct_deps(root: &Path) -> BTreeSet<String> {
             && let Some((name, _)) = after.split_once(',')
         {
             let clean = name.trim();
-            if !clean.is_empty()
-                && clean
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
+            if !clean.is_empty() && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 direct.insert(clean.to_string());
             }
         }
@@ -693,7 +691,8 @@ impl InventoryExtractor for CocoaPodsExtractor {
             ..Default::default()
         };
         let path = project.root.join("Podfile.lock");
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read Podfile.lock: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read Podfile.lock: {e}"))?;
         let ev = evidence.add(
             EvidenceKind::Lockfile {
                 path,
@@ -786,7 +785,8 @@ impl InventoryExtractor for DenoExtractor {
             ..Default::default()
         };
         let path = project.root.join("deno.lock");
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read deno.lock: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read deno.lock: {e}"))?;
         let doc: serde_json::Value =
             serde_json::from_str(&raw).map_err(|e| format!("invalid deno.lock: {e}"))?;
         let ev = evidence.add(

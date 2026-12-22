@@ -51,11 +51,31 @@ fn native_cpp_extractors_vcpkg_conan_cmake_meson() {
 
     assert!(inv.declarations.iter().any(|d| d.package.name == "fmt"));
     assert!(inv.declarations.iter().any(|d| d.package.name == "zlib"));
-    assert!(inv.components.iter().any(|c| c.package.name == "boost" && c.package.version.as_deref() == Some("1.86.0")));
-    assert!(inv.declarations.iter().any(|d| d.package.name == "Freetype"));
-    assert!(inv.declarations.iter().any(|d| d.package.name == "harfbuzz"));
-    assert!(inv.declarations.iter().any(|d| d.package.name == "raylib" && d.package.kind == ComponentKind::GitRepository));
-    assert!(inv.diagnostics.iter().any(|d| d.rule_id == "build_system.static_only"));
+    assert!(
+        inv.components
+            .iter()
+            .any(|c| c.package.name == "boost" && c.package.version.as_deref() == Some("1.86.0"))
+    );
+    assert!(
+        inv.declarations
+            .iter()
+            .any(|d| d.package.name == "Freetype")
+    );
+    assert!(
+        inv.declarations
+            .iter()
+            .any(|d| d.package.name == "harfbuzz")
+    );
+    assert!(
+        inv.declarations
+            .iter()
+            .any(|d| d.package.name == "raylib" && d.package.kind == ComponentKind::GitRepository)
+    );
+    assert!(
+        inv.diagnostics
+            .iter()
+            .any(|d| d.rule_id == "build_system.static_only")
+    );
 }
 
 #[test]
@@ -76,16 +96,36 @@ fn infra_extractors_terraform_helm_nix_homebrew() {
         r#"{"version":7,"nodes":{"nixpkgs":{"locked":{"type":"github","owner":"NixOS","repo":"nixpkgs","rev":"abc123","narHash":"sha256-xyz"}},"root":{}}}"#,
     )
     .unwrap();
-    fs::write(tmp.path().join("Brewfile"), "brew \"ripgrep\"\ncask \"ghostty\"\n").unwrap();
+    fs::write(
+        tmp.path().join("Brewfile"),
+        "brew \"ripgrep\"\ncask \"ghostty\"\n",
+    )
+    .unwrap();
 
     let ctx = ProjectContext::discover(tmp.path()).unwrap();
     let mut ev = EvidenceStore::new();
     let inv = extract_project_inventory(&ctx, &mut ev);
 
-    assert!(inv.components_of_kind(&ComponentKind::InfrastructureProvider).iter().any(|c| c.package.version.as_deref() == Some("5.80.0")));
-    assert!(inv.declarations.iter().any(|d| d.package.kind == ComponentKind::HelmChart && d.package.name == "postgresql"));
-    assert!(inv.components_of_kind(&ComponentKind::GitRepository).iter().any(|c| c.package.name == "nixpkgs"));
-    assert!(inv.declarations.iter().any(|d| d.package.kind == ComponentKind::SystemPackage && d.package.name == "ripgrep"));
+    assert!(
+        inv.components_of_kind(&ComponentKind::InfrastructureProvider)
+            .iter()
+            .any(|c| c.package.version.as_deref() == Some("5.80.0"))
+    );
+    assert!(
+        inv.declarations
+            .iter()
+            .any(|d| d.package.kind == ComponentKind::HelmChart && d.package.name == "postgresql")
+    );
+    assert!(
+        inv.components_of_kind(&ComponentKind::GitRepository)
+            .iter()
+            .any(|c| c.package.name == "nixpkgs")
+    );
+    assert!(
+        inv.declarations
+            .iter()
+            .any(|d| d.package.kind == ComponentKind::SystemPackage && d.package.name == "ripgrep")
+    );
 }
 
 #[test]
@@ -116,7 +156,10 @@ fn custom_toml_configured_extractor_works_for_json() {
     assert_eq!(inv.completeness, InventoryCompleteness::Declared);
     assert_eq!(inv.declarations.len(), 1);
     assert_eq!(inv.declarations[0].package.name, "doodle");
-    assert_eq!(inv.declarations[0].package.kind, ComponentKind::GitRepository);
+    assert_eq!(
+        inv.declarations[0].package.kind,
+        ComponentKind::GitRepository
+    );
 }
 
 #[test]
@@ -152,10 +195,7 @@ fn native_registry_parsers_and_url_builders_work() {
 
 #[test]
 fn kev_and_epss_parsers_keep_signals_independent() {
-    let kev = CisaKevCatalog::parse(
-        r#"{"vulnerabilities":[{"cveID":"CVE-2024-1234"}]}"#,
-    )
-    .unwrap();
+    let kev = CisaKevCatalog::parse(r#"{"vulnerabilities":[{"cveID":"CVE-2024-1234"}]}"#).unwrap();
     assert!(kev.is_known_exploited("cve-2024-1234"));
     assert!(!kev.is_known_exploited("CVE-2024-9999"));
 

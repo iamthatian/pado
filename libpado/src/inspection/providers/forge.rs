@@ -165,7 +165,9 @@ pub fn fetch_repository_metadata(
 ) -> Result<ForgeRepositoryInfo, (ExecutionStatus, String)> {
     let (url, headers, auth_scope) = match repo_ref.kind {
         ForgeKind::GitHub => {
-            let base = base_url_override.unwrap_or("https://api.github.com").trim_end_matches('/');
+            let base = base_url_override
+                .unwrap_or("https://api.github.com")
+                .trim_end_matches('/');
             let url = format!("{base}/repos/{}/{}", repo_ref.owner, repo_ref.repo);
             let (h, scope) = github_headers(auth_token);
             (url, h, scope)
@@ -208,10 +210,17 @@ pub fn fetch_repository_metadata(
     );
 
     let outcome = runtime.get_cached(&key, &url, &headers, ttl_secs)?;
-    let doc: serde_json::Value = serde_json::from_str(&outcome.payload)
-        .map_err(|e| (ExecutionStatus::Failed, format!("malformed forge JSON: {e}")))?;
+    let doc: serde_json::Value = serde_json::from_str(&outcome.payload).map_err(|e| {
+        (
+            ExecutionStatus::Failed,
+            format!("malformed forge JSON: {e}"),
+        )
+    })?;
 
-    let archived = doc.get("archived").and_then(|v| v.as_bool()).unwrap_or(false);
+    let archived = doc
+        .get("archived")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let default_branch = doc
         .get("default_branch")
         .and_then(|v| v.as_str())
@@ -255,7 +264,9 @@ pub fn fetch_commit_ci(
 
     match repo_ref.kind {
         ForgeKind::GitHub => {
-            let base = base_url_override.unwrap_or("https://api.github.com").trim_end_matches('/');
+            let base = base_url_override
+                .unwrap_or("https://api.github.com")
+                .trim_end_matches('/');
             let (headers, auth_scope) = github_headers(auth_token);
 
             // 1. Check Runs API
@@ -266,7 +277,10 @@ pub fn fetch_commit_ci(
             let runs_key = CacheKey::authenticated(
                 "github",
                 ProviderCapability::ContinuousIntegration.as_str(),
-                format!("{}/{}/{}/check-runs/{commit_sha}", repo_ref.host, repo_ref.owner, repo_ref.repo),
+                format!(
+                    "{}/{}/{}/check-runs/{commit_sha}",
+                    repo_ref.host, repo_ref.owner, repo_ref.repo
+                ),
                 auth_scope.clone(),
             );
 
@@ -294,7 +308,10 @@ pub fn fetch_commit_ci(
             let status_key = CacheKey::authenticated(
                 "github",
                 ProviderCapability::ContinuousIntegration.as_str(),
-                format!("{}/{}/{}/status/{commit_sha}", repo_ref.host, repo_ref.owner, repo_ref.repo),
+                format!(
+                    "{}/{}/{}/status/{commit_sha}",
+                    repo_ref.host, repo_ref.owner, repo_ref.repo
+                ),
                 auth_scope,
             );
             if let Ok(outcome) = runtime.get_cached(&status_key, &status_url, &headers, ttl_secs) {
@@ -324,12 +341,19 @@ pub fn fetch_commit_ci(
             let key = CacheKey::authenticated(
                 "gitlab",
                 ProviderCapability::ContinuousIntegration.as_str(),
-                format!("{}/{}/{}/statuses/{commit_sha}", repo_ref.host, repo_ref.owner, repo_ref.repo),
+                format!(
+                    "{}/{}/{}/statuses/{commit_sha}",
+                    repo_ref.host, repo_ref.owner, repo_ref.repo
+                ),
                 auth_scope,
             );
             let outcome = runtime.get_cached(&key, &url, &headers, ttl_secs)?;
-            let doc: serde_json::Value = serde_json::from_str(&outcome.payload)
-                .map_err(|e| (ExecutionStatus::Failed, format!("malformed GitLab CI JSON: {e}")))?;
+            let doc: serde_json::Value = serde_json::from_str(&outcome.payload).map_err(|e| {
+                (
+                    ExecutionStatus::Failed,
+                    format!("malformed GitLab CI JSON: {e}"),
+                )
+            })?;
             let statuses: Vec<CiStatus> = doc
                 .as_array()
                 .map(|arr| {
@@ -342,7 +366,11 @@ pub fn fetch_commit_ci(
                         .collect()
                 })
                 .unwrap_or_default();
-            Ok(aggregate_ci_statuses(commit_sha, &statuses, outcome.freshness))
+            Ok(aggregate_ci_statuses(
+                commit_sha,
+                &statuses,
+                outcome.freshness,
+            ))
         }
         ForgeKind::Forgejo => {
             let base = base_url_override
@@ -358,12 +386,19 @@ pub fn fetch_commit_ci(
             let key = CacheKey::authenticated(
                 "forgejo",
                 ProviderCapability::ContinuousIntegration.as_str(),
-                format!("{}/{}/{}/status/{commit_sha}", repo_ref.host, repo_ref.owner, repo_ref.repo),
+                format!(
+                    "{}/{}/{}/status/{commit_sha}",
+                    repo_ref.host, repo_ref.owner, repo_ref.repo
+                ),
                 auth_scope,
             );
             let outcome = runtime.get_cached(&key, &url, &headers, ttl_secs)?;
-            let doc: serde_json::Value = serde_json::from_str(&outcome.payload)
-                .map_err(|e| (ExecutionStatus::Failed, format!("malformed Forgejo CI JSON: {e}")))?;
+            let doc: serde_json::Value = serde_json::from_str(&outcome.payload).map_err(|e| {
+                (
+                    ExecutionStatus::Failed,
+                    format!("malformed Forgejo CI JSON: {e}"),
+                )
+            })?;
             let statuses: Vec<CiStatus> = doc
                 .get("statuses")
                 .and_then(|v| v.as_array())
@@ -377,7 +412,11 @@ pub fn fetch_commit_ci(
                         .collect()
                 })
                 .unwrap_or_default();
-            Ok(aggregate_ci_statuses(commit_sha, &statuses, outcome.freshness))
+            Ok(aggregate_ci_statuses(
+                commit_sha,
+                &statuses,
+                outcome.freshness,
+            ))
         }
         ForgeKind::Unknown => Err((
             ExecutionStatus::Unsupported,
@@ -417,8 +456,14 @@ fn aggregate_ci_statuses(
     };
 
     let summary = match overall {
-        CiStatus::Passed => format!("all {total} CI check(s) passed for {}", &commit_sha[..commit_sha.len().min(8)]),
-        CiStatus::Failed => format!("{failed}/{total} CI check(s) failed for {}", &commit_sha[..commit_sha.len().min(8)]),
+        CiStatus::Passed => format!(
+            "all {total} CI check(s) passed for {}",
+            &commit_sha[..commit_sha.len().min(8)]
+        ),
+        CiStatus::Failed => format!(
+            "{failed}/{total} CI check(s) failed for {}",
+            &commit_sha[..commit_sha.len().min(8)]
+        ),
         CiStatus::Running | CiStatus::Queued => format!("CI checks in progress ({total} total)"),
         CiStatus::Unknown => "no CI checks reported for commit".to_string(),
         other => format!("CI status: {:?} ({total} checks)", other),
@@ -516,9 +561,7 @@ pub fn env_token_for_forge(kind: ForgeKind) -> Option<String> {
             .or_else(|_| std::env::var("GH_TOKEN"))
             .ok()
             .filter(|s| !s.is_empty()),
-        ForgeKind::GitLab => std::env::var("GITLAB_TOKEN")
-            .ok()
-            .filter(|s| !s.is_empty()),
+        ForgeKind::GitLab => std::env::var("GITLAB_TOKEN").ok().filter(|s| !s.is_empty()),
         ForgeKind::Forgejo => std::env::var("FORGEJO_TOKEN")
             .or_else(|_| std::env::var("GITEA_TOKEN"))
             .ok()

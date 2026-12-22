@@ -107,12 +107,8 @@ impl InventoryExtractor for NuGetExtractor {
                             "nuget:{name}@{}",
                             resolved.as_deref().unwrap_or("unknown")
                         ));
-                        let identity = PackageIdentity::new(
-                            eco.clone(),
-                            name,
-                            resolved,
-                            pkg_source.clone(),
-                        );
+                        let identity =
+                            PackageIdentity::new(eco.clone(), name, resolved, pkg_source.clone());
                         inventory.components.push(ResolvedComponent {
                             id,
                             package: identity,
@@ -384,8 +380,8 @@ impl InventoryExtractor for MavenExtractor {
         if !pom_path.is_file() {
             return Ok(inventory);
         }
-        let raw = fs::read_to_string(&pom_path)
-            .map_err(|e| format!("failed to read pom.xml: {e}"))?;
+        let raw =
+            fs::read_to_string(&pom_path).map_err(|e| format!("failed to read pom.xml: {e}"))?;
         let ev = evidence.add(
             EvidenceKind::Manifest {
                 path: pom_path.clone(),
@@ -455,7 +451,8 @@ impl InventoryExtractor for MavenExtractor {
                 let Some(artifact_id) = child_text(dep, "artifactId") else {
                     continue;
                 };
-                let version = child_text(dep, "version").map(|v| interpolate_maven_props(&v, &props));
+                let version =
+                    child_text(dep, "version").map(|v| interpolate_maven_props(&v, &props));
                 let scope = match child_text(dep, "scope").as_deref() {
                     Some("test") => DependencyScope::Dev,
                     Some("provided") => DependencyScope::Build,
@@ -604,12 +601,8 @@ impl InventoryExtractor for GradleExtractor {
                         continue;
                     };
                     direct_coords.insert(coord.clone());
-                    let identity = PackageIdentity::new(
-                        eco.clone(),
-                        &coord,
-                        None,
-                        PackageSource::Unknown,
-                    );
+                    let identity =
+                        PackageIdentity::new(eco.clone(), &coord, None, PackageSource::Unknown);
                     inventory.declarations.push(DependencyDeclaration {
                         owner: owner.clone(),
                         package: identity,

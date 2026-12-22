@@ -270,7 +270,10 @@ fn classify_npm_spec(
             PackageSource::Workspace,
         );
     }
-    if let Some(path) = spec.strip_prefix("file:").or_else(|| spec.strip_prefix("link:")) {
+    if let Some(path) = spec
+        .strip_prefix("file:")
+        .or_else(|| spec.strip_prefix("link:"))
+    {
         return (
             dep_name.to_string(),
             None,
@@ -561,8 +564,8 @@ fn parse_pnpm_lockfile(
     evidence: &mut EvidenceStore,
     inventory: &mut DependencyInventory,
 ) -> Result<(), String> {
-    let raw = fs::read_to_string(lock_path)
-        .map_err(|e| format!("failed to read pnpm-lock.yaml: {e}"))?;
+    let raw =
+        fs::read_to_string(lock_path).map_err(|e| format!("failed to read pnpm-lock.yaml: {e}"))?;
     let doc: serde_yaml_ng::Value = match serde_yaml_ng::from_str(&raw) {
         Ok(v) => v,
         Err(e) => {
@@ -577,9 +580,11 @@ fn parse_pnpm_lockfile(
         }
     };
 
-    let lock_ver = doc
-        .get("lockfileVersion")
-        .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_f64().map(|f| f.to_string())));
+    let lock_ver = doc.get("lockfileVersion").and_then(|v| {
+        v.as_str()
+            .map(str::to_string)
+            .or_else(|| v.as_f64().map(|f| f.to_string()))
+    });
     let lock_ev = evidence.add(
         EvidenceKind::Lockfile {
             path: lock_path.clone(),
@@ -680,12 +685,19 @@ fn parse_yarn_lockfile(
     evidence: &mut EvidenceStore,
     inventory: &mut DependencyInventory,
 ) -> Result<(), String> {
-    let raw = fs::read_to_string(lock_path)
-        .map_err(|e| format!("failed to read yarn.lock: {e}"))?;
+    let raw =
+        fs::read_to_string(lock_path).map_err(|e| format!("failed to read yarn.lock: {e}"))?;
     let lock_ev = evidence.add(
         EvidenceKind::Lockfile {
             path: lock_path.clone(),
-            format_version: Some(if raw.contains("__metadata:") { "berry" } else { "v1" }.to_string()),
+            format_version: Some(
+                if raw.contains("__metadata:") {
+                    "berry"
+                } else {
+                    "v1"
+                }
+                .to_string(),
+            ),
         },
         None,
     );
@@ -808,8 +820,7 @@ fn parse_bun_lockfile(
     evidence: &mut EvidenceStore,
     inventory: &mut DependencyInventory,
 ) -> Result<(), String> {
-    let raw = fs::read_to_string(lock_path)
-        .map_err(|e| format!("failed to read bun.lock: {e}"))?;
+    let raw = fs::read_to_string(lock_path).map_err(|e| format!("failed to read bun.lock: {e}"))?;
     let stripped = strip_trailing_commas(&raw);
     let doc: serde_json::Value = match serde_json::from_str(&stripped) {
         Ok(v) => v,
@@ -846,7 +857,10 @@ fn parse_bun_lockfile(
                 continue;
             };
             let (name, version) = split_npm_name_version(id_str);
-            let explicit_reg = arr.get(1).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+            let explicit_reg = arr
+                .get(1)
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
             let checksum = arr.get(3).and_then(|v| v.as_str()).map(str::to_string);
             let source = if let Some(reg) = explicit_reg {
                 classify_npm_resolved_url(reg)
@@ -861,7 +875,8 @@ fn parse_bun_lockfile(
             };
             let comp_id = ComponentId::new(format!("bun:{pkg_key}:{id_str}"));
             let is_direct = direct_names.contains(name);
-            let identity = PackageIdentity::new(eco.clone(), name, version.map(str::to_string), source);
+            let identity =
+                PackageIdentity::new(eco.clone(), name, version.map(str::to_string), source);
             inventory.components.push(ResolvedComponent {
                 id: comp_id.clone(),
                 package: identity,

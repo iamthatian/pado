@@ -32,13 +32,21 @@ pub fn map_tool_to_eol_cycle(tool: &str, version: &str) -> Option<(String, Strin
         .trim_start_matches(['v', '^', '~', '>', '<', '='])
         .trim();
     let mut parts = cleaned.split('.');
-    let major = parts.next()?.chars().take_while(|c| c.is_ascii_digit()).collect::<String>();
+    let major = parts
+        .next()?
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>();
     if major.is_empty() {
         return None;
     }
     let minor = parts
         .next()
-        .map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>())
+        .map(|p| {
+            p.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+        })
         .filter(|s| !s.is_empty());
 
     match tool.trim().to_ascii_lowercase().as_str() {
@@ -134,7 +142,11 @@ pub fn fetch_release_cycle(
 
         let latest = rel
             .get("latest")
-            .and_then(|l| l.get("name").and_then(|n| n.as_str()).or_else(|| l.as_str()))
+            .and_then(|l| {
+                l.get("name")
+                    .and_then(|n| n.as_str())
+                    .or_else(|| l.as_str())
+            })
             .map(str::to_string);
 
         return Ok(Some(ReleaseCycleInfo {

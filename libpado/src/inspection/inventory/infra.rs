@@ -165,7 +165,8 @@ impl InventoryExtractor for HelmExtractor {
         if !path.is_file() {
             return Ok(inventory);
         }
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read Chart.yaml: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read Chart.yaml: {e}"))?;
         let ev = evidence.add(EvidenceKind::Manifest { path }, None);
 
         let mut in_deps = false;
@@ -282,7 +283,8 @@ impl InventoryExtractor for NixExtractor {
             ..Default::default()
         };
         let path = project.root.join("flake.lock");
-        let raw = fs::read_to_string(&path).map_err(|e| format!("failed to read flake.lock: {e}"))?;
+        let raw =
+            fs::read_to_string(&path).map_err(|e| format!("failed to read flake.lock: {e}"))?;
         let doc: serde_json::Value =
             serde_json::from_str(&raw).map_err(|e| format!("invalid flake.lock: {e}"))?;
         let ev = evidence.add(

@@ -150,7 +150,10 @@ pub enum Commands {
 
     #[command(display_order = 10)]
     Types {
-        #[arg(long, help = "Filter by category (ecosystem, build-system, task-runner, framework, infrastructure, workspace, generic)")]
+        #[arg(
+            long,
+            help = "Filter by category (ecosystem, build-system, task-runner, framework, infrastructure, workspace, generic)"
+        )]
         category: Option<String>,
         #[arg(long, value_enum)]
         format: Option<output::OutputFormat>,

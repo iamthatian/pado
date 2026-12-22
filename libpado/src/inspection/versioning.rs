@@ -172,11 +172,7 @@ pub fn is_prerelease(ecosystem: &EcosystemId, version: &str) -> bool {
 
 /// Ecosystem-specific checked version comparison. Returns `None` if `ecosystem` is unsupported
 /// or either version string fails to parse under that ecosystem's grammar.
-pub fn compare_versions_checked(
-    ecosystem: &EcosystemId,
-    a: &str,
-    b: &str,
-) -> Option<Ordering> {
+pub fn compare_versions_checked(ecosystem: &EcosystemId, a: &str, b: &str) -> Option<Ordering> {
     let a = a.trim();
     let b = b.trim();
     match scheme_for(ecosystem) {
@@ -191,14 +187,12 @@ pub fn compare_versions_checked(
             Some(va.cmp(&vb))
         }
         VersionScheme::CargoSemver | VersionScheme::GoSemver => {
-            let va = semver::Version::parse(
-                a.trim_start_matches('v').trim_end_matches("+incompatible"),
-            )
-            .ok()?;
-            let vb = semver::Version::parse(
-                b.trim_start_matches('v').trim_end_matches("+incompatible"),
-            )
-            .ok()?;
+            let va =
+                semver::Version::parse(a.trim_start_matches('v').trim_end_matches("+incompatible"))
+                    .ok()?;
+            let vb =
+                semver::Version::parse(b.trim_start_matches('v').trim_end_matches("+incompatible"))
+                    .ok()?;
             Some(va.cmp(&vb))
         }
         VersionScheme::Unsupported => None,

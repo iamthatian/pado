@@ -291,9 +291,19 @@ pub fn run_custom_checks(
                         });
                     } else {
                         let snippet = if !stderr.trim().is_empty() {
-                            stderr.trim().lines().take(5).collect::<Vec<_>>().join(" | ")
+                            stderr
+                                .trim()
+                                .lines()
+                                .take(5)
+                                .collect::<Vec<_>>()
+                                .join(" | ")
                         } else {
-                            stdout.trim().lines().take(5).collect::<Vec<_>>().join(" | ")
+                            stdout
+                                .trim()
+                                .lines()
+                                .take(5)
+                                .collect::<Vec<_>>()
+                                .join(" | ")
                         };
                         findings.push(Finding {
                             rule_id: format!("custom.{}", check.id),
@@ -347,7 +357,10 @@ pub fn run_custom_checks(
                                         label: check.id.clone(),
                                     },
                                     message: msg,
-                                    details: item.get("details").cloned().unwrap_or(serde_json::Value::Null),
+                                    details: item
+                                        .get("details")
+                                        .cloned()
+                                        .unwrap_or(serde_json::Value::Null),
                                     evidence: vec![ev.clone()],
                                     explanation: None,
                                     suppressed: false,

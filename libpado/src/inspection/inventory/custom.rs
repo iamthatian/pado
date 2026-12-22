@@ -54,12 +54,7 @@ impl CustomExtractorConfig {
         project_name: &str,
         evidence: &mut EvidenceStore,
     ) -> DependencyInventory {
-        let eco = EcosystemId::new(
-            self.identity
-                .ecosystem
-                .as_deref()
-                .unwrap_or(&self.id),
-        );
+        let eco = EcosystemId::new(self.identity.ecosystem.as_deref().unwrap_or(&self.id));
         let owner = ComponentId::new(format!("{}:workspace:{project_name}", self.id));
         let mut inventory = DependencyInventory {
             completeness: InventoryCompleteness::Declared,
@@ -75,7 +70,8 @@ impl CustomExtractorConfig {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
             };
-            let parsed: Option<serde_json::Value> = match self.format.to_ascii_lowercase().as_str() {
+            let parsed: Option<serde_json::Value> = match self.format.to_ascii_lowercase().as_str()
+            {
                 "json" => serde_json::from_str(&raw).ok(),
                 "toml" => toml::from_str::<toml::Value>(&raw)
                     .ok()
@@ -89,12 +85,14 @@ impl CustomExtractorConfig {
             let Some(doc) = parsed else {
                 continue;
             };
-            let Some(items) = resolve_dot_path(&doc, &self.collection).and_then(|v| v.as_array()) else {
+            let Some(items) = resolve_dot_path(&doc, &self.collection).and_then(|v| v.as_array())
+            else {
                 continue;
             };
             let ev = evidence.add(EvidenceKind::Manifest { path }, None);
             for item in items {
-                let Some(name) = resolve_dot_path(item, &self.fields.name).and_then(|v| v.as_str()) else {
+                let Some(name) = resolve_dot_path(item, &self.fields.name).and_then(|v| v.as_str())
+                else {
                     continue;
                 };
                 let version = self

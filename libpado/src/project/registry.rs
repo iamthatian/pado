@@ -333,9 +333,7 @@ impl DetectionResult {
     }
 
     pub fn has_ecosystem(&self, id: &str) -> bool {
-        self.ecosystems
-            .iter()
-            .any(|e| e.eq_ignore_ascii_case(id))
+        self.ecosystems.iter().any(|e| e.eq_ignore_ascii_case(id))
     }
 
     pub fn has_build_system(&self, id: &str) -> bool {
@@ -345,9 +343,7 @@ impl DetectionResult {
     }
 
     pub fn has_workspace(&self, id: &str) -> bool {
-        self.workspaces
-            .iter()
-            .any(|w| w.eq_ignore_ascii_case(id))
+        self.workspaces.iter().any(|w| w.eq_ignore_ascii_case(id))
     }
 
     pub fn has_infrastructure(&self, id: &str) -> bool {
@@ -380,8 +376,10 @@ impl Default for DetectorRegistry {
 impl DetectorRegistry {
     /// Builds the default registry containing all built-in declarative definitions.
     pub fn builtin() -> Self {
-        let detectors: Vec<DetectorDefinition> =
-            BUILTIN_DETECTORS.iter().map(DetectorDefinition::from).collect();
+        let detectors: Vec<DetectorDefinition> = BUILTIN_DETECTORS
+            .iter()
+            .map(DetectorDefinition::from)
+            .collect();
         Self { detectors }
     }
 

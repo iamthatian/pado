@@ -247,7 +247,9 @@ pub fn inspect_project_health(
                     DependencyInventory::default()
                 }
             }
-        } else if options.use_syft && (options.allow_external_tools || global_config.allow_external_tools) {
+        } else if options.use_syft
+            && (options.allow_external_tools || global_config.allow_external_tools)
+        {
             match adapters::extract_with_syft(&ctx, &mut evidence, 60) {
                 Ok(inv) => inv,
                 Err(err) => {
@@ -550,12 +552,7 @@ pub fn inspect_project_health(
         if options.use_osv_scanner
             && (options.allow_external_tools || global_config.allow_external_tools)
         {
-            match adapters::scan_with_osv_scanner(
-                &ctx,
-                &mut evidence,
-                60,
-                options.network_mode,
-            ) {
+            match adapters::scan_with_osv_scanner(&ctx, &mut evidence, 60, options.network_mode) {
                 Ok(items) => {
                     for (pkg_name, adv) in items {
                         advisories.entry(pkg_name).or_default().push(adv);
@@ -618,7 +615,9 @@ pub fn inspect_project_health(
                 }
                 if let Some(ref purl) = comp.package.purl {
                     let s = purl.as_str().to_string();
-                    if let std::collections::btree_map::Entry::Vacant(e) = purl_to_comp.entry(s.clone()) {
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        purl_to_comp.entry(s.clone())
+                    {
                         public_purls.push(s);
                         e.insert(comp);
                     }
@@ -746,7 +745,10 @@ pub fn inspect_project_health(
                             Ok(pkg_info) => {
                                 coverage.metadata_checked += 1;
                                 let decl_req = declared_reqs
-                                    .get(&(comp.package.ecosystem.clone(), comp.package.name.clone()))
+                                    .get(&(
+                                        comp.package.ecosystem.clone(),
+                                        comp.package.name.clone(),
+                                    ))
                                     .map(String::as_str);
                                 let cand = analyze_updates(
                                     &comp.package.ecosystem,
@@ -847,7 +849,10 @@ pub fn inspect_project_health(
                             }
                             if options.includes(CheckCategory::Updates) {
                                 let decl_req = declared_reqs
-                                    .get(&(comp.package.ecosystem.clone(), comp.package.name.clone()))
+                                    .get(&(
+                                        comp.package.ecosystem.clone(),
+                                        comp.package.name.clone(),
+                                    ))
                                     .map(String::as_str);
                                 let cand = analyze_updates(
                                     &comp.package.ecosystem,
@@ -906,7 +911,10 @@ pub fn inspect_project_health(
                             Ok(meta) => {
                                 coverage.metadata_checked += 1;
                                 let decl_req = declared_reqs
-                                    .get(&(comp.package.ecosystem.clone(), comp.package.name.clone()))
+                                    .get(&(
+                                        comp.package.ecosystem.clone(),
+                                        comp.package.name.clone(),
+                                    ))
                                     .map(String::as_str);
                                 let cand = analyze_updates(
                                     &comp.package.ecosystem,
@@ -1268,7 +1276,8 @@ pub fn inspect_project_health(
             .map(|p| p.trusted_hosts.as_slice())
             .unwrap_or(&[]);
         let ttl = policy.provider_ttl_secs(forge_name);
-        let token = forge::env_token_for_host(repo_ref.kind, &repo_ref.host, base_url, trusted_hosts);
+        let token =
+            forge::env_token_for_host(repo_ref.kind, &repo_ref.host, base_url, trusted_hosts);
         let mut forge_status = ExecutionStatus::Complete;
         let mut forge_msg: Option<String> = None;
 
@@ -1446,7 +1455,11 @@ pub fn inspect_project_health(
             workspace_root: ctx.roots.workspace_root,
             ecosystems: ctx.ecosystems,
             vcs: ctx.vcs.map(|v| v.as_str().to_string()),
-            workspace_members: ctx.workspace.as_ref().map(|w| w.declared_members.len()).unwrap_or(0),
+            workspace_members: ctx
+                .workspace
+                .as_ref()
+                .map(|w| w.declared_members.len())
+                .unwrap_or(0),
         },
         snapshot: SnapshotMeta {
             inspected_at: Utc::now(),

@@ -74,9 +74,7 @@ impl ExecutionStatus {
     pub fn is_complete(self) -> bool {
         matches!(
             self,
-            ExecutionStatus::Complete
-                | ExecutionStatus::NotApplicable
-                | ExecutionStatus::Disabled
+            ExecutionStatus::Complete | ExecutionStatus::NotApplicable | ExecutionStatus::Disabled
         )
     }
 }

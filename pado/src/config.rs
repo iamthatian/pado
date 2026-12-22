@@ -1,6 +1,5 @@
 use libpado::{
-    CustomProjectTypeRule, DetectorDefinition, DetectorRegistry, PadoError,
-    default_project_markers,
+    CustomProjectTypeRule, DetectorDefinition, DetectorRegistry, PadoError, default_project_markers,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

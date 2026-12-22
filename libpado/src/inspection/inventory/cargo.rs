@@ -528,10 +528,7 @@ fn extract_source_and_req(
             .or_else(|| t.get("tag"))
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let revision = t
-            .get("rev")
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
+        let revision = t.get("rev").and_then(|v| v.as_str()).map(str::to_string);
         *source = PackageSource::Git(GitSource {
             url: git.to_string(),
             reference,

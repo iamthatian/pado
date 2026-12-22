@@ -315,7 +315,10 @@ static PROJECT_TYPE_RULES: &[ProjectTypeRule] = &[
         ProjectType::Docker,
         &["Dockerfile", "docker-compose.yml", "docker-compose.yaml"],
     ),
-    ProjectTypeRule::files(ProjectType::Bazel, &["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"]),
+    ProjectTypeRule::files(
+        ProjectType::Bazel,
+        &["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"],
+    ),
     ProjectTypeRule::files(
         ProjectType::CMake,
         &[

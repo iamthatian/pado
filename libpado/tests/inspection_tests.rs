@@ -312,10 +312,7 @@ fn acceptance_4_osv_failure_marks_incomplete_never_clean() {
     let out = inspect_project_health(&root, &cfg, &opts, &transport, &cache).unwrap();
     assert!(!out.report.complete);
     assert_eq!(out.report.coverage.advisory_unchecked, 1);
-    assert_eq!(
-        out.report.providers["osv"].status,
-        ExecutionStatus::Failed
-    );
+    assert_eq!(out.report.providers["osv"].status, ExecutionStatus::Failed);
 
     let exit_code = ExitCodePolicy {
         fail_on: None,
@@ -669,11 +666,7 @@ fn sbom_cyclonedx_and_spdx_roundtrip() {
     )
     .unwrap();
     // go.sum should be ignored (not treated as lockfile)
-    fs::write(
-        root.join("go.sum"),
-        "golang.org/x/unused v0.1.0 h1:abc=\n",
-    )
-    .unwrap();
+    fs::write(root.join("go.sum"), "golang.org/x/unused v0.1.0 h1:abc=\n").unwrap();
 
     let ctx = ProjectContext::discover(&root).unwrap();
     let mut ev = libpado::inspection::EvidenceStore::new();
@@ -686,6 +679,7 @@ fn sbom_cyclonedx_and_spdx_roundtrip() {
     assert_eq!(imported_cdx.components.len(), 1);
 
     let spdx_doc = sbom::export_spdx("go-app", &inv).to_string();
-    let imported_spdx = sbom::import_sbom_str(&spdx_doc, &root.join("bom.spdx.json"), &mut ev).unwrap();
+    let imported_spdx =
+        sbom::import_sbom_str(&spdx_doc, &root.join("bom.spdx.json"), &mut ev).unwrap();
     assert_eq!(imported_spdx.components.len(), 1);
 }

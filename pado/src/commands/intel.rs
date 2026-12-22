@@ -150,7 +150,9 @@ fn resolve_network_mode(
         .filter(|&b| b)
         .count();
     if count > 1 {
-        eprintln!("pado: only one of --local, --offline, --online, --refresh, --dry-run may be specified");
+        eprintln!(
+            "pado: only one of --local, --offline, --online, --refresh, --dry-run may be specified"
+        );
         return Err(SilentExit(2).into());
     }
     if local {
@@ -332,11 +334,7 @@ pub fn run_deps(args: DepsCliArgs) -> Result<()> {
                 .inventory
                 .components
                 .iter()
-                .filter(|c| {
-                    kind_filter
-                        .as_ref()
-                        .is_none_or(|k| &c.package.kind == k)
-                })
+                .filter(|c| kind_filter.as_ref().is_none_or(|k| &c.package.kind == k))
                 .filter(|c| {
                     needle
                         .as_deref()
@@ -548,7 +546,10 @@ pub fn run_outdated(args: OutdatedCliArgs) -> Result<()> {
             "complete": out.report.complete,
         }))?;
     } else if filtered.is_empty() {
-        println!("{}: no update candidates found (mode: {:?})", out.report.project.name, mode);
+        println!(
+            "{}: no update candidates found (mode: {:?})",
+            out.report.project.name, mode
+        );
     } else {
         for u in filtered {
             println!(
@@ -716,7 +717,10 @@ pub fn run_toolchains(args: ToolchainsCliArgs) -> Result<()> {
             "providers": out.report.providers,
         }))?;
     } else if tcs.is_empty() {
-        println!("{}: no declared toolchains detected", out.report.project.name);
+        println!(
+            "{}: no declared toolchains detected",
+            out.report.project.name
+        );
     } else {
         println!("{}", out.report.project.name);
         for tc in tcs {
@@ -766,7 +770,11 @@ pub fn run_status(args: StatusCliArgs) -> Result<()> {
             write_json(&portfolio.report)?;
         } else {
             for proj in &portfolio.report.projects {
-                let dirty = proj.snapshot.dirty.map(|d| if d { "dirty" } else { "clean" }).unwrap_or("unknown");
+                let dirty = proj
+                    .snapshot
+                    .dirty
+                    .map(|d| if d { "dirty" } else { "clean" })
+                    .unwrap_or("unknown");
                 println!(
                     "{:<24} vcs={:<8} state={}",
                     proj.project.name,
@@ -850,7 +858,10 @@ fn print_project_health(
     }
 
     if !report.planned_operations.is_empty() {
-        println!("  Planned operations (dry-run): {}", report.planned_operations.len());
+        println!(
+            "  Planned operations (dry-run): {}",
+            report.planned_operations.len()
+        );
         for op in &report.planned_operations {
             println!("    {} {} ({})", op.action, op.target, op.reason);
         }
@@ -923,7 +934,13 @@ pub fn run_ecosystems(json: bool) -> Result<()> {
                 })
                 .unwrap_or_default();
             let caps = &row["capabilities"];
-            let flag = |k: &str| if caps[k].as_bool().unwrap_or(false) { "yes" } else { "no" };
+            let flag = |k: &str| {
+                if caps[k].as_bool().unwrap_or(false) {
+                    "yes"
+                } else {
+                    "no"
+                }
+            };
             println!(
                 "  {id:<22} [{ecos}]  decl:{} res:{} adv:{} meta:{}",
                 flag("declarations"),
