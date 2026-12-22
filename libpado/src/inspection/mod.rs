@@ -25,10 +25,10 @@ pub use context::{EcosystemId, ProjectContext, ProjectSelector};
 pub use engine::{InspectionOptions, InspectionOutput, inspect_project_health};
 pub use evidence::{Evidence, EvidenceId, EvidenceKind, EvidenceStore, Freshness};
 pub use inventory::{
-    ComponentId, DependencyDeclaration, DependencyEdge, DependencyInventory, DependencyScope,
-    ExtractorDescriptor, GitSource, InventoryCompleteness, InventoryExtractor, PackageIdentity,
-    PackageSource, PackageUrl, RegistryIdentity, ResolvedComponent, SupportLevel,
-    extract_project_inventory,
+    ComponentId, ComponentKind, DependencyDeclaration, DependencyEdge, DependencyInventory,
+    DependencyScope, EcosystemCapabilities, ExtractorDescriptor, GitSource, InventoryCompleteness,
+    InventoryExtractor, PackageIdentity, PackageSource, PackageUrl, RegistryIdentity,
+    ResolvedComponent, SupportLevel, builtin_extractors, extract_project_inventory,
 };
 pub use model::{
     CheckCategory, CoverageReport, DiagnosticSubject, ExecutionStatus, ExitCodePolicy, Finding,

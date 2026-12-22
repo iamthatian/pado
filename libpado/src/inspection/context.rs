@@ -35,7 +35,13 @@ impl EcosystemId {
     pub const PACKAGIST: &'static str = "packagist";
     pub const PUB: &'static str = "pub";
     pub const HEX: &'static str = "hex";
+    pub const COCOAPODS: &'static str = "cocoapods";
+    pub const DENO: &'static str = "deno";
     pub const CONAN: &'static str = "conan";
+    pub const VCPKG: &'static str = "vcpkg";
+    pub const DOCKER: &'static str = "docker";
+    pub const GITHUB_ACTIONS: &'static str = "github-actions";
+    pub const GIT: &'static str = "git";
     pub const UNKNOWN: &'static str = "unknown";
 
     pub fn new(id: impl AsRef<str>) -> Self {
@@ -59,8 +65,14 @@ impl EcosystemId {
             "rubygems" | "ruby" => "gem",
             "packagist" | "php" | "composer" => "composer",
             "pub" | "dart" | "flutter" => "pub",
-            "hex" | "elixir" => "hex",
+            "hex" | "elixir" | "erlang" | "gleam" => "hex",
+            "cocoapods" => "cocoapods",
+            "deno" => "deno",
             "conan" => "conan",
+            "vcpkg" => "vcpkg",
+            "github-actions" | "gha" => "github",
+            "docker" | "oci" | "container" => "oci",
+            "git" | "git-submodule" => "generic",
             other => other,
         }
     }
@@ -93,6 +105,9 @@ impl EcosystemId {
             "pub" => Some("Pub"),
             "hex" => Some("Hex"),
             "swift" => Some("SwiftURL"),
+            "github" if matches!(self.0.as_str(), "github-actions" | "gha") => {
+                Some("GitHub Actions")
+            }
             _ => None,
         }
     }
@@ -191,15 +206,76 @@ impl ProjectContext {
             || entries.contains("uv.lock")
             || entries.contains("poetry.lock")
             || entries.contains("Pipfile.lock")
+            || entries.contains("pylock.toml")
+            || entries.contains("pixi.toml")
+            || entries.contains("environment.yml")
+            || entries.contains("environment.yaml")
             || entries.contains("requirements.txt")
         {
             push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::PYPI));
+        }
+        if entries.contains("deno.json")
+            || entries.contains("deno.jsonc")
+            || entries.contains("deno.lock")
+        {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::DENO));
         }
         if entries.contains("go.mod") || entries.contains("go.work") {
             push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::GO));
         }
         if entries.contains("Package.swift") || entries.contains("Package.resolved") {
             push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::SWIFT));
+        }
+        if entries.contains("Podfile.lock") || entries.contains("Podfile") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::COCOAPODS));
+        }
+        if entries.contains("packages.lock.json")
+            || entries.contains("project.assets.json")
+            || entries.contains("Directory.Packages.props")
+        {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::NUGET));
+        }
+        if entries.contains("pom.xml") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::MAVEN));
+        }
+        if entries.contains("gradle.lockfile") || entries.contains("libs.versions.toml") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::GRADLE));
+        }
+        if entries.contains("Gemfile.lock") || entries.contains("Gemfile") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::RUBYGEMS));
+        }
+        if entries.contains("composer.lock") || entries.contains("composer.json") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::PACKAGIST));
+        }
+        if entries.contains("pubspec.lock") || entries.contains("pubspec.yaml") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::PUB));
+        }
+        if entries.contains("mix.lock")
+            || entries.contains("mix.exs")
+            || entries.contains("rebar.lock")
+            || entries.contains("rebar.config")
+            || entries.contains("gleam.toml")
+            || entries.contains("manifest.toml")
+        {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::HEX));
+        }
+        if entries.contains("vcpkg.json") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::VCPKG));
+        }
+        if entries.contains("conan.lock") || entries.contains("conanfile.txt") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::CONAN));
+        }
+        if entries.contains("Dockerfile")
+            || entries.contains("Containerfile")
+            || entries.contains("compose.yaml")
+            || entries.contains("compose.yml")
+            || entries.contains("docker-compose.yml")
+            || entries.contains("docker-compose.yaml")
+        {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::DOCKER));
+        }
+        if entries.contains(".gitmodules") {
+            push_unique(&mut ecosystems, EcosystemId::new(EcosystemId::GIT));
         }
 
         // Fall back to libpado's project type detection for all remaining ecosystems
