@@ -155,7 +155,7 @@ impl InventoryExtractor for JavaScriptExtractor {
             return Ok(inventory);
         }
 
-        // 4. bun.lock (JSONC text lockfile)
+        // 4. bun.lock (JSONC text lockfile) or bun.lockb (binary lockfile)
         if project.entries.contains("bun.lock") {
             let lock_path = project.root.join("bun.lock");
             parse_bun_lockfile(
@@ -167,6 +167,14 @@ impl InventoryExtractor for JavaScriptExtractor {
                 &mut inventory,
             )?;
             return Ok(inventory);
+        } else if project.entries.contains("bun.lockb") {
+            inventory.diagnostics.push(ExtractionDiagnostic {
+                rule_id: "lockfile.unsupported_format".to_string(),
+                path: Some(project.root.join("bun.lockb")),
+                message: "Binary bun.lockb detected; migrate to text bun.lock (`bun install --save-text-lockfile`) for native inspection.".to_string(),
+                is_error: false,
+            });
+            inventory.completeness = InventoryCompleteness::Partial;
         }
 
         Ok(inventory)

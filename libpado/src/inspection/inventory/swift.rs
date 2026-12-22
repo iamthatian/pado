@@ -24,7 +24,7 @@ impl InventoryExtractor for SwiftExtractor {
     }
 
     fn supports(&self, project: &ProjectContext) -> SupportLevel {
-        if project.entries.contains("Package.resolved") {
+        if find_package_resolved(&project.root).is_some() {
             SupportLevel::Full
         } else if project.entries.contains("Package.swift") {
             SupportLevel::Partial
@@ -46,9 +46,9 @@ impl InventoryExtractor for SwiftExtractor {
         };
 
         let owner = ComponentId::new(format!("swift:workspace:{}", project.name));
-        let resolved_path = project.root.join("Package.resolved");
+        let resolved_path = find_package_resolved(&project.root);
 
-        if resolved_path.exists() {
+        if let Some(resolved_path) = resolved_path {
             let raw = fs::read_to_string(&resolved_path)
                 .map_err(|e| format!("failed to read Package.resolved: {e}"))?;
             let doc: serde_json::Value = match serde_json::from_str(&raw) {
@@ -71,7 +71,7 @@ impl InventoryExtractor for SwiftExtractor {
                 .map(|v| v.to_string());
             let lock_ev = evidence.add(
                 EvidenceKind::Lockfile {
-                    path: resolved_path,
+                    path: resolved_path.clone(),
                     format_version,
                 },
                 None,
@@ -116,6 +116,17 @@ impl InventoryExtractor for SwiftExtractor {
                     revision: revision.clone(),
                 });
 
+                if version.is_none() && revision.is_some() {
+                    inventory.diagnostics.push(ExtractionDiagnostic {
+                        rule_id: "swift.revision_pin".to_string(),
+                        path: Some(resolved_path.clone()),
+                        message: format!(
+                            "Swift package '{name}' is pinned by Git revision/branch without a semantic version"
+                        ),
+                        is_error: false,
+                    });
+                }
+
                 let ver_label = version
                     .as_deref()
                     .or(revision.as_deref())
@@ -145,4 +156,29 @@ impl InventoryExtractor for SwiftExtractor {
 
         Ok(inventory)
     }
+}
+
+fn find_package_resolved(root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let direct = root.join("Package.resolved");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("xcworkspace") {
+                let candidate = p.join("xcshareddata/swiftpm/Package.resolved");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            if p.extension().and_then(|e| e.to_str()) == Some("xcodeproj") {
+                let candidate = p.join("project.xcworkspace/xcshareddata/swiftpm/Package.resolved");
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
 }

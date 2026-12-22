@@ -28,9 +28,13 @@ impl InventoryExtractor for PythonExtractor {
     fn supports(&self, project: &ProjectContext) -> SupportLevel {
         let has_lock = project.entries.contains("uv.lock")
             || project.entries.contains("poetry.lock")
-            || project.entries.contains("Pipfile.lock");
+            || project.entries.contains("Pipfile.lock")
+            || project.entries.contains("pylock.toml");
         let has_manifest = project.entries.contains("pyproject.toml")
-            || project.entries.contains("requirements.txt");
+            || project.entries.contains("requirements.txt")
+            || project.entries.contains("pixi.toml")
+            || project.entries.contains("environment.yml")
+            || project.entries.contains("environment.yaml");
 
         if has_lock {
             SupportLevel::Full
@@ -218,7 +222,64 @@ impl InventoryExtractor for PythonExtractor {
             }
         }
 
-        // 3. uv.lock or poetry.lock (both TOML `[[package]]`)
+        // 3. pylock.toml (PEP 751 standardized lockfile)
+        let pylock_path = project.root.join("pylock.toml");
+        if pylock_path.is_file()
+            && let Ok(raw) = fs::read_to_string(&pylock_path)
+            && let Ok(doc) = toml::from_str::<toml::Value>(&raw)
+            && let Some(packages) = doc.get("packages").and_then(|v| v.as_array())
+        {
+            let lock_ev = evidence.add(
+                EvidenceKind::Lockfile {
+                    path: pylock_path,
+                    format_version: doc
+                        .get("lock-version")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                },
+                None,
+            );
+            inventory.components.clear();
+            inventory.edges.clear();
+            for pkg in packages {
+                let Some(name) = pkg.get("name").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let version = pkg
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                let is_direct = direct_names.contains(&normalize_pypi_name(name));
+                let ver_label = version.as_deref().unwrap_or("unknown");
+                let comp_id = ComponentId::new(format!("pypi:{name}@{ver_label}"));
+                let identity = PackageIdentity::new(
+                    eco.clone(),
+                    name,
+                    version,
+                    PackageSource::Registry(RegistryIdentity::public("https://pypi.org")),
+                );
+                inventory.components.push(ResolvedComponent {
+                    id: comp_id.clone(),
+                    package: identity,
+                    checksum: None,
+                    licenses: Vec::new(),
+                    direct: is_direct,
+                    workspace_member: None,
+                    install_path: None,
+                    evidence: vec![lock_ev.clone()],
+                });
+                if is_direct {
+                    inventory.edges.push(DependencyEdge {
+                        from: owner.clone(),
+                        to: comp_id,
+                        scope: DependencyScope::Runtime,
+                    });
+                }
+            }
+            inventory.completeness = InventoryCompleteness::Resolved;
+        }
+
+        // 4. uv.lock or poetry.lock (both TOML `[[package]]`)
         for lock_name in ["uv.lock", "poetry.lock"] {
             let lock_path = project.root.join(lock_name);
             if !lock_path.exists() {
