@@ -35,6 +35,9 @@ pub struct GlobalConfig {
 
     #[serde(default)]
     pub search: libpado::SearchConfig,
+
+    #[serde(default)]
+    pub health: libpado::inspection::HealthConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

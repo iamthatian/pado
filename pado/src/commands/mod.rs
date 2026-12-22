@@ -53,6 +53,12 @@ Project Insight:
   detect       Fast multi-dimensional project detection with evidence
   inspect      Inspect project, workspace, and VCS metadata
   types        List registered built-in and custom detectors
+  health       Inspect project or portfolio health and actionable findings
+  deps         Inspect normalized dependency inventory, graph, and SBOMs
+  outdated     Inspect ecosystem-aware dependency update candidates
+  audit        Audit resolved dependencies for known security advisories
+  toolchains   Inspect declared and available project toolchains
+  status       Inspect local and optionally remote repository/CI state
   type         Detect and print project type
   files        List project files respecting .gitignore
   find         Find project files matching a pattern
@@ -148,6 +154,174 @@ pub enum Commands {
         category: Option<String>,
         #[arg(long, value_enum)]
         format: Option<output::OutputFormat>,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 9)]
+    Health {
+        #[arg(long)]
+        local: bool,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        online: bool,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        only: Option<String>,
+        #[arg(long, value_enum)]
+        severity: Option<intel::SeverityArg>,
+        #[arg(long)]
+        explain: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long)]
+        require_complete: bool,
+        #[arg(long, value_enum)]
+        fail_on: Option<intel::SeverityArg>,
+        #[arg(long)]
+        probe_toolchains: bool,
+        #[arg(long)]
+        allow_external_tools: bool,
+        #[arg(long)]
+        allow_repo_checks: bool,
+    },
+
+    #[command(display_order = 9)]
+    Deps {
+        #[arg(long)]
+        direct: bool,
+        #[arg(long)]
+        transitive: bool,
+        #[arg(long)]
+        tree: bool,
+        #[arg(long)]
+        why: Option<String>,
+        #[arg(long, value_enum)]
+        format: Option<intel::DepsFormat>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        from_sbom: Option<PathBuf>,
+        #[arg(long)]
+        extractor: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+    },
+
+    #[command(display_order = 9)]
+    Outdated {
+        #[arg(long)]
+        local: bool,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        online: bool,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        compatible: bool,
+        #[arg(long)]
+        direct: bool,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 9)]
+    Audit {
+        #[arg(long)]
+        local: bool,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        online: bool,
+        #[arg(long)]
+        refresh: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long, value_enum)]
+        fail_on: Option<intel::SeverityArg>,
+        #[arg(long)]
+        require_complete: bool,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 9)]
+    Toolchains {
+        #[arg(long)]
+        probe: bool,
+        #[arg(long)]
+        online: bool,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        unsupported: bool,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
+        #[arg(long)]
+        json: bool,
+    },
+
+    #[command(display_order = 9)]
+    Status {
+        #[arg(long)]
+        online: bool,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        all: bool,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "type", short = 't')]
+        project_type: Option<String>,
+        #[arg(long)]
+        starred: bool,
         #[arg(long)]
         json: bool,
     },
@@ -451,6 +625,7 @@ mod files;
 mod import;
 mod info;
 mod init;
+mod intel;
 mod list;
 mod output;
 mod query;
@@ -615,6 +790,174 @@ impl Commands {
                 format,
                 json,
             } => info::run_types(category, format, json),
+            Commands::Health {
+                local,
+                offline,
+                online,
+                refresh,
+                dry_run,
+                only,
+                severity,
+                explain,
+                json,
+                all,
+                tags,
+                project_type,
+                starred,
+                require_complete,
+                fail_on,
+                probe_toolchains,
+                allow_external_tools,
+                allow_repo_checks,
+            } => intel::run_health(intel::HealthCliArgs {
+                local,
+                offline,
+                online,
+                refresh,
+                dry_run,
+                only,
+                severity,
+                explain,
+                json,
+                workspace,
+                all,
+                tags,
+                project_type,
+                starred,
+                require_complete,
+                fail_on,
+                probe_toolchains,
+                allow_external_tools,
+                allow_repo_checks,
+            }),
+            Commands::Deps {
+                direct,
+                transitive,
+                tree,
+                why,
+                format,
+                json,
+                from_sbom,
+                extractor,
+                all,
+                name,
+                tags,
+                project_type,
+                starred,
+            } => intel::run_deps(intel::DepsCliArgs {
+                direct,
+                transitive,
+                tree,
+                why,
+                format,
+                json,
+                from_sbom,
+                extractor,
+                workspace,
+                all,
+                name,
+                tags,
+                project_type,
+                starred,
+            }),
+            Commands::Outdated {
+                local,
+                offline,
+                online,
+                refresh,
+                dry_run,
+                compatible,
+                direct,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            } => intel::run_outdated(intel::OutdatedCliArgs {
+                local,
+                offline,
+                online,
+                refresh,
+                dry_run,
+                compatible,
+                direct,
+                workspace,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            }),
+            Commands::Audit {
+                local,
+                offline,
+                online,
+                refresh,
+                dry_run,
+                provider,
+                fail_on,
+                require_complete,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            } => intel::run_audit(intel::AuditCliArgs {
+                local,
+                offline,
+                online,
+                refresh,
+                dry_run,
+                provider,
+                fail_on,
+                require_complete,
+                workspace,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            }),
+            Commands::Toolchains {
+                probe,
+                online,
+                offline,
+                unsupported,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            } => intel::run_toolchains(intel::ToolchainsCliArgs {
+                probe,
+                online,
+                offline,
+                unsupported,
+                workspace,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            }),
+            Commands::Status {
+                online,
+                offline,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            } => intel::run_status(intel::StatusCliArgs {
+                online,
+                offline,
+                workspace,
+                all,
+                tags,
+                project_type,
+                starred,
+                json,
+            }),
             Commands::Type => info::run_type(),
             Commands::Files {
                 pattern,
