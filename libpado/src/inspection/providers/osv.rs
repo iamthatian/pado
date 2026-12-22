@@ -32,7 +32,7 @@ pub enum AdvisorySeverity {
 }
 
 /// Normalized vulnerability advisory record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NormalizedAdvisory {
     pub id: String,
     #[serde(default)]
@@ -49,11 +49,31 @@ pub struct NormalizedAdvisory {
     #[serde(default)]
     pub references: Vec<String>,
     pub freshness: Freshness,
+    /// Separate exploitation signal from CISA KEV (never conflated with `severity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_exploited: Option<bool>,
+    /// Separate exploitation probability from FIRST EPSS (never conflated with `severity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epss_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epss_percentile: Option<f64>,
 }
 
 impl NormalizedAdvisory {
     pub fn is_withdrawn(&self) -> bool {
         self.withdrawn.is_some()
+    }
+
+    /// Returns all CVE identifiers associated with this advisory (`id` + `aliases`).
+    pub fn cve_ids(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for cand in std::iter::once(&self.id).chain(&self.aliases) {
+            let up = cand.trim().to_ascii_uppercase();
+            if up.starts_with("CVE-") && !out.contains(&up) {
+                out.push(up);
+            }
+        }
+        out
     }
 }
 
@@ -106,16 +126,13 @@ pub fn query_batch_purls(
         if runtime.mode.allows_cache_read()
             && runtime.mode != NetworkMode::Refresh
             && let Some(entry) = runtime.cache.get(&key)
+            && (!entry.is_expired(now)
+                || (runtime.mode == NetworkMode::Offline && runtime.stale_if_error))
+            && let Ok(ids) = serde_json::from_str::<Vec<String>>(&entry.payload)
         {
-            if !entry.is_expired(now)
-                || (runtime.mode == NetworkMode::Offline && runtime.stale_if_error)
-            {
-                if let Ok(ids) = serde_json::from_str::<Vec<String>>(&entry.payload) {
-                    runtime.cache_hits += 1;
-                    purl_to_vuln_ids.insert(purl.clone(), ids);
-                    continue;
-                }
-            }
+            runtime.cache_hits += 1;
+            purl_to_vuln_ids.insert(purl.clone(), ids);
+            continue;
         }
         pending_purls.push(purl.clone());
     }
@@ -434,6 +451,9 @@ fn parse_osv_advisory(
         withdrawn,
         references,
         freshness,
+        known_exploited: None,
+        epss_score: None,
+        epss_percentile: None,
     }
 }
 

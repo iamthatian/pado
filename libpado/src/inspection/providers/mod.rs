@@ -50,6 +50,101 @@ impl ProviderCapability {
     }
 }
 
+/// Selected metadata/update provider route for a resolved component.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetadataProviderRoute {
+    DepsDev,
+    NativeRegistry(registries::NativeRegistry),
+    TerraformRegistry {
+        namespace: String,
+        provider_type: String,
+    },
+    OciRegistry {
+        registry_host: String,
+        repository: String,
+    },
+    Unsupported,
+}
+
+/// Resolves which metadata/update provider should serve `component` according to
+/// component kind, ecosystem, package source, and active policy.
+pub fn route_metadata_provider(
+    component: &ResolvedComponent,
+    policy: &crate::inspection::policy::PolicyEngine,
+) -> MetadataProviderRoute {
+    use crate::inspection::inventory::{ComponentKind, PackageSource};
+
+    let registry_url = match &component.package.source {
+        PackageSource::Registry(r) if r.is_default_public => Some(r.url.as_str()),
+        _ => return MetadataProviderRoute::Unsupported,
+    };
+
+    match &component.package.kind {
+        ComponentKind::InfrastructureProvider => {
+            if !policy.provider_enabled("terraform-registry") {
+                return MetadataProviderRoute::Unsupported;
+            }
+            // Terraform provider names in `.terraform.lock.hcl` look like
+            // `registry.terraform.io/hashicorp/aws` or `hashicorp/aws`.
+            let parts: Vec<&str> = component.package.name.split('/').collect();
+            if parts.len() == 3 && parts[0].eq_ignore_ascii_case("registry.terraform.io") {
+                return MetadataProviderRoute::TerraformRegistry {
+                    namespace: parts[1].to_string(),
+                    provider_type: parts[2].to_string(),
+                };
+            }
+            if parts.len() == 2 {
+                return MetadataProviderRoute::TerraformRegistry {
+                    namespace: parts[0].to_string(),
+                    provider_type: parts[1].to_string(),
+                };
+            }
+            MetadataProviderRoute::Unsupported
+        }
+        ComponentKind::ContainerImage => {
+            if !policy.provider_enabled("oci-registry") {
+                return MetadataProviderRoute::Unsupported;
+            }
+            let Some(reg_url) = registry_url else {
+                return MetadataProviderRoute::Unsupported;
+            };
+            let host = url::Url::parse(reg_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_else(|| "registry-1.docker.io".to_string());
+            let repo = component
+                .package
+                .name
+                .strip_prefix(&format!("{host}/"))
+                .unwrap_or(&component.package.name)
+                .to_string();
+            MetadataProviderRoute::OciRegistry {
+                registry_host: host,
+                repository: repo,
+            }
+        }
+        ComponentKind::Package => {
+            // Prefer deps.dev when enabled and the ecosystem is supported by deps.dev
+            // (except JSR packages in Deno which must route to jsr.io).
+            let is_jsr = registry_url.is_some_and(|u| u.contains("jsr.io"));
+            if !is_jsr
+                && policy.provider_enabled("deps-dev")
+                && component.package.ecosystem.deps_dev_system().is_some()
+            {
+                return MetadataProviderRoute::DepsDev;
+            }
+            if let Some(native) =
+                registries::NativeRegistry::for_ecosystem(&component.package.ecosystem, registry_url)
+                && policy.provider_enabled(native.config_key())
+            {
+                return MetadataProviderRoute::NativeRegistry(native);
+            }
+            MetadataProviderRoute::Unsupported
+        }
+        _ => MetadataProviderRoute::Unsupported,
+    }
+}
+
 /// Privacy boundary check: returns `true` only if this component is safe to query
 /// against a public metadata or vulnerability provider.
 pub fn is_public_lookup_allowed(component: &ResolvedComponent) -> bool {

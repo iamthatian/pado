@@ -13,7 +13,7 @@ use crate::inspection::model::ExecutionStatus;
 use crate::inspection::providers::{ProviderCapability, ProviderRuntime, encode_path_segment};
 
 /// Supported Git forge platforms.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ForgeKind {
     GitHub,
@@ -44,19 +44,29 @@ pub struct ForgeRepoRef {
 
 impl ForgeRepoRef {
     /// Parses common SSH (`git@host:owner/repo.git`) and HTTPS (`https://host/owner/repo.git`) remotes.
+    ///
+    /// Only canonical public forge hosts (`github.com`, `gitlab.com`, `codeberg.org`) are classified
+    /// automatically; self-hosted forges must be matched via [`Self::parse_remote_url_with_trusted_hosts`]
+    /// so credentials are never forwarded to untrusted hosts inferred from hostname substrings.
     pub fn parse_remote_url(raw: &str) -> Option<Self> {
+        Self::parse_remote_url_with_trusted_hosts(raw, &BTreeMap::new())
+    }
+
+    /// Parses a Git remote URL and maps explicitly trusted hosts to their configured [`ForgeKind`].
+    pub fn parse_remote_url_with_trusted_hosts(
+        raw: &str,
+        trusted_hosts_by_forge: &BTreeMap<ForgeKind, Vec<String>>,
+    ) -> Option<Self> {
         let trimmed = raw.trim().trim_end_matches('/');
         let (host, path) = if let Some(rest) = trimmed.strip_prefix("git@") {
             rest.split_once(':')?
-        } else if let Some(rest) = trimmed
-            .strip_prefix("https://")
-            .or_else(|| trimmed.strip_prefix("http://"))
-            .or_else(|| trimmed.strip_prefix("ssh://"))
-        {
+        } else {
+            let rest = trimmed
+                .strip_prefix("https://")
+                .or_else(|| trimmed.strip_prefix("http://"))
+                .or_else(|| trimmed.strip_prefix("ssh://"))?;
             let without_auth = rest.rsplit('@').next().unwrap_or(rest);
             without_auth.split_once('/')?
-        } else {
-            return None;
         };
 
         let host_clean = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
@@ -70,9 +80,15 @@ impl ForgeRepoRef {
             "github.com" => ForgeKind::GitHub,
             "gitlab.com" => ForgeKind::GitLab,
             "codeberg.org" => ForgeKind::Forgejo,
-            h if h.contains("gitlab") => ForgeKind::GitLab,
-            h if h.contains("forgejo") || h.contains("gitea") => ForgeKind::Forgejo,
-            _ => ForgeKind::Unknown,
+            _ => trusted_hosts_by_forge
+                .iter()
+                .find_map(|(&k, hosts)| {
+                    hosts
+                        .iter()
+                        .any(|h| h.trim().eq_ignore_ascii_case(&host_clean))
+                        .then_some(k)
+                })
+                .unwrap_or(ForgeKind::Unknown),
         };
 
         Some(Self {
@@ -392,7 +408,7 @@ fn aggregate_ci_statuses(
         CiStatus::Queued
     } else if statuses.contains(&CiStatus::Cancelled) {
         CiStatus::Cancelled
-    } else if statuses.iter().any(|s| *s == CiStatus::Passed) {
+    } else if statuses.contains(&CiStatus::Passed) {
         CiStatus::Passed
     } else if statuses.iter().all(|s| *s == CiStatus::Skipped) {
         CiStatus::Skipped
@@ -445,6 +461,51 @@ fn map_commit_status_state(state: &str) -> CiStatus {
         "skipped" => CiStatus::Skipped,
         _ => CiStatus::Unknown,
     }
+}
+
+/// Returns `true` if `host` is an explicitly trusted host for `kind` (either its canonical
+/// public host, the host of `base_url_override`, or an entry in `trusted_hosts`).
+pub fn is_trusted_forge_host(
+    kind: ForgeKind,
+    host: &str,
+    base_url_override: Option<&str>,
+    trusted_hosts: &[String],
+) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    let is_canonical = match kind {
+        ForgeKind::GitHub => lower == "github.com",
+        ForgeKind::GitLab => lower == "gitlab.com",
+        ForgeKind::Forgejo => lower == "codeberg.org",
+        ForgeKind::Unknown => false,
+    };
+    if is_canonical {
+        return true;
+    }
+    if let Some(base) = base_url_override
+        && let Ok(parsed) = url::Url::parse(base)
+        && parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&lower))
+    {
+        return true;
+    }
+    trusted_hosts
+        .iter()
+        .any(|h| h.trim().eq_ignore_ascii_case(&lower))
+}
+
+/// Resolves environment-scoped forge authentication tokens ONLY when `host` is explicitly trusted
+/// for `kind`, ensuring tokens are never leaked to arbitrary hosts.
+pub fn env_token_for_host(
+    kind: ForgeKind,
+    host: &str,
+    base_url_override: Option<&str>,
+    trusted_hosts: &[String],
+) -> Option<String> {
+    if !is_trusted_forge_host(kind, host, base_url_override, trusted_hosts) {
+        return None;
+    }
+    env_token_for_forge(kind)
 }
 
 /// Resolves environment-scoped forge authentication tokens without ever forwarding

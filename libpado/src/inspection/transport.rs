@@ -1,7 +1,8 @@
 //! HTTP transport abstraction, SSRF/privacy URL validation, redaction, and rate-limit handling.
 
 use std::collections::BTreeMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, ToSocketAddrs};
+use url::Url;
 
 /// HTTP method supported by remote intelligence providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,68 +109,211 @@ impl HttpTransport for NoopTransport {
     }
 }
 
-/// Validates that an untrusted URL uses HTTPS (or HTTP) and does not target
+/// Returns `true` if `ip` is a loopback, private, link-local, unspecified, CGNAT,
+/// documentation, broadcast, or multicast address that must never be contacted by SSRF-guarded HTTP.
+pub fn is_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64; // 100.64.0.0/10
+            let is_doc = (octets[0] == 192 && octets[1] == 0 && octets[2] == 2)
+                || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+                || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113);
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || is_cgnat
+                || is_doc
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_forbidden_ip(IpAddr::V4(v4));
+            }
+            let segments = v6.segments();
+            let is_unique_local = (segments[0] & 0xfe00) == 0xfc00; // fc00::/7
+            let is_link_local = (segments[0] & 0xffc0) == 0xfe80; // fe80::/10
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_unique_local
+                || is_link_local
+        }
+    }
+}
+
+/// Validates that an untrusted URL parses cleanly as HTTP(S) and does not target
 /// loopback, link-local, or private local-network services (SSRF protection).
 pub fn validate_remote_url(raw: &str) -> Result<(), TransportError> {
+    validate_and_parse_url(raw).map(|_| ())
+}
+
+fn validate_and_parse_url(raw: &str) -> Result<Url, TransportError> {
     let trimmed = raw.trim();
-    let rest = if let Some(r) = trimmed.strip_prefix("https://") {
-        r
-    } else if let Some(r) = trimmed.strip_prefix("http://") {
-        r
-    } else {
-        return Err(TransportError::BlockedUrl(format!(
-            "unsupported scheme in '{}'",
-            redact_url(trimmed)
-        )));
-    };
+    let parsed = Url::parse(trimmed).map_err(|e| {
+        TransportError::BlockedUrl(format!("invalid URL '{}': {e}", redact_url(trimmed)))
+    })?;
 
-    let authority = rest.split('/').next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if host_port.starts_with('[') {
-        host_port
-            .trim_start_matches('[')
-            .split(']')
-            .next()
-            .unwrap_or("")
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-
-    let lower = host.to_ascii_lowercase();
-    if lower.is_empty()
-        || lower == "localhost"
-        || lower.ends_with(".localhost")
-        || lower.ends_with(".local")
-        || lower == "metadata.google.internal"
-    {
-        return Err(TransportError::BlockedUrl(format!(
-            "refusing to connect to local/internal host '{host}'"
-        )));
-    }
-
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        let is_forbidden = match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-            }
-            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
-        };
-        if is_forbidden {
+    match parsed.scheme() {
+        "https" | "http" => {}
+        other => {
             return Err(TransportError::BlockedUrl(format!(
-                "refusing to connect to private/loopback IP '{ip}'"
+                "unsupported scheme '{other}' in '{}'",
+                redact_url(trimmed)
             )));
         }
     }
 
-    Ok(())
+    let Some(host) = parsed.host() else {
+        return Err(TransportError::BlockedUrl(format!(
+            "missing host in '{}'",
+            redact_url(trimmed)
+        )));
+    };
+
+    match host {
+        url::Host::Domain(domain) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            if lower.is_empty()
+                || lower == "localhost"
+                || lower.ends_with(".localhost")
+                || lower.ends_with(".local")
+                || lower.ends_with(".internal")
+                || lower == "metadata.google.internal"
+            {
+                return Err(TransportError::BlockedUrl(format!(
+                    "refusing to connect to local/internal host '{domain}'"
+                )));
+            }
+        }
+        url::Host::Ipv4(v4) => {
+            if is_forbidden_ip(IpAddr::V4(v4)) {
+                return Err(TransportError::BlockedUrl(format!(
+                    "refusing to connect to private/loopback IP '{v4}'"
+                )));
+            }
+        }
+        url::Host::Ipv6(v6) => {
+            if is_forbidden_ip(IpAddr::V6(v6)) {
+                return Err(TransportError::BlockedUrl(format!(
+                    "refusing to connect to private/loopback IP '{v6}'"
+                )));
+            }
+        }
+    }
+
+    Ok(parsed)
+}
+
+/// Validates a URL syntactically AND resolves its DNS records to verify that every
+/// resolved destination IP is permitted (prevents DNS rebinding / internal-alias SSRF).
+pub fn validate_resolved_url(raw: &str) -> Result<Url, TransportError> {
+    let parsed = validate_and_parse_url(raw)?;
+    let Some(host_str) = parsed.host_str() else {
+        return Err(TransportError::BlockedUrl("missing URL host".to_string()));
+    };
+    let port = parsed.port_or_known_default().unwrap_or(443);
+
+    // Literal IPs were already checked in `validate_and_parse_url`.
+    if host_str
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<IpAddr>()
+        .is_ok()
+    {
+        return Ok(parsed);
+    }
+
+    let addrs = (host_str, port).to_socket_addrs().map_err(|e| {
+        TransportError::Unavailable(format!("DNS resolution failed for '{host_str}': {e}"))
+    })?;
+
+    let mut resolved_any = false;
+    for addr in addrs {
+        resolved_any = true;
+        if is_forbidden_ip(addr.ip()) {
+            return Err(TransportError::BlockedUrl(format!(
+                "host '{host_str}' resolved to forbidden IP '{}'",
+                addr.ip()
+            )));
+        }
+    }
+    if !resolved_any {
+        return Err(TransportError::Unavailable(format!(
+            "DNS resolution returned no addresses for '{host_str}'"
+        )));
+    }
+    Ok(parsed)
+}
+
+/// Returns `true` if two URLs share the exact same origin (scheme, host, and effective port).
+pub fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
+/// Strips sensitive authentication headers when following cross-origin redirects.
+pub fn strip_sensitive_headers(headers: &mut BTreeMap<String, String>) {
+    headers.retain(|k, _| {
+        let lower = k.to_ascii_lowercase();
+        !matches!(
+            lower.as_str(),
+            "authorization" | "private-token" | "cookie" | "proxy-authorization" | "x-api-key"
+        )
+    });
 }
 
 /// Redacts embedded credentials (`user:pass@`) and sensitive query parameters from a URL.
 pub fn redact_url(raw: &str) -> String {
+    if let Ok(mut parsed) = Url::parse(raw.trim()) {
+        let has_userinfo = !parsed.username().is_empty() || parsed.password().is_some();
+        if has_userinfo {
+            let _ = parsed.set_username("redacted");
+            let _ = parsed.set_password(None);
+        }
+        if parsed.query().is_some() {
+            let pairs: Vec<(String, String)> = parsed
+                .query_pairs()
+                .map(|(k, v)| {
+                    let lk = k.to_ascii_lowercase();
+                    if lk.contains("token")
+                        || lk.contains("key")
+                        || lk.contains("secret")
+                        || lk.contains("password")
+                        || lk.contains("auth")
+                    {
+                        (k.into_owned(), "<redacted>".to_string())
+                    } else {
+                        (k.into_owned(), v.into_owned())
+                    }
+                })
+                .collect();
+            let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+            for (k, v) in &pairs {
+                if v == "<redacted>" {
+                    serializer.append_pair(k, v);
+                } else {
+                    serializer.append_pair(k, v);
+                }
+            }
+            let encoded = pairs
+                .into_iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&");
+            parsed.set_query(Some(&encoded));
+        }
+        let mut s = parsed.to_string();
+        if has_userinfo {
+            s = s.replacen("redacted@", "<redacted>@", 1);
+        }
+        return s;
+    }
+
+    // Fallback for malformed / non-standard URLs
     let mut out = raw.to_string();
     if let Some(scheme_end) = out.find("://") {
         let after_scheme = scheme_end + 3;
@@ -224,9 +368,15 @@ impl Default for UreqTransport {
 }
 
 #[cfg(feature = "network")]
+const MAX_REDIRECTS: usize = 5;
+
+#[cfg(feature = "network")]
 impl HttpTransport for UreqTransport {
     fn send(&self, req: &HttpRequest) -> Result<HttpResponse, TransportError> {
-        validate_remote_url(&req.url)?;
+        let mut current_url = validate_resolved_url(&req.url)?;
+        let mut current_method = req.method;
+        let mut current_headers = req.headers.clone();
+        let mut current_body = req.body.clone();
 
         let config = ureq::Agent::config_builder()
             .timeout_connect(Some(std::time::Duration::from_secs(
@@ -234,26 +384,29 @@ impl HttpTransport for UreqTransport {
             )))
             .timeout_global(Some(std::time::Duration::from_secs(req.timeout_secs)))
             .http_status_as_error(false)
+            .max_redirects(0)
             .user_agent(concat!("pado/", env!("CARGO_PKG_VERSION")))
             .build();
         let agent: ureq::Agent = config.into();
 
+        let mut redirects = 0usize;
         let mut attempt = 0;
         loop {
-            let res = match req.method {
+            let url_str = current_url.as_str();
+            let res = match current_method {
                 HttpMethod::Get => {
-                    let mut builder = agent.get(&req.url);
-                    for (k, v) in &req.headers {
+                    let mut builder = agent.get(url_str);
+                    for (k, v) in &current_headers {
                         builder = builder.header(k, v);
                     }
                     builder.call()
                 }
                 HttpMethod::Post => {
-                    let mut builder = agent.post(&req.url);
-                    for (k, v) in &req.headers {
+                    let mut builder = agent.post(url_str);
+                    for (k, v) in &current_headers {
                         builder = builder.header(k, v);
                     }
-                    let payload = req.body.as_deref().unwrap_or("");
+                    let payload = current_body.as_deref().unwrap_or("");
                     builder.send(payload)
                 }
             };
@@ -272,17 +425,55 @@ impl HttpTransport for UreqTransport {
                         .and_then(|v| v.to_str().ok())
                         .and_then(|s| s.trim().parse::<u64>().ok());
 
+                    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                        if redirects >= MAX_REDIRECTS {
+                            return Err(TransportError::BlockedUrl(format!(
+                                "too many redirects (>{MAX_REDIRECTS}) for {}",
+                                redact_url(url_str)
+                            )));
+                        }
+                        let Some(loc) = resp
+                            .headers()
+                            .get("location")
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string)
+                        else {
+                            return Err(TransportError::HttpStatus {
+                                status,
+                                message: format!("redirect missing Location for {}", redact_url(url_str)),
+                            });
+                        };
+                        let resolved_next = current_url.join(&loc).map_err(|e| {
+                            TransportError::BlockedUrl(format!(
+                                "invalid redirect target '{}': {e}",
+                                redact_url(&loc)
+                            ))
+                        })?;
+                        let validated_next = validate_resolved_url(resolved_next.as_str())?;
+                        if !same_origin(&current_url, &validated_next) {
+                            strip_sensitive_headers(&mut current_headers);
+                        }
+                        if matches!(status, 301 | 302 | 303) && current_method == HttpMethod::Post {
+                            current_method = HttpMethod::Get;
+                            current_body = None;
+                        }
+                        current_url = validated_next;
+                        redirects += 1;
+                        attempt = 0;
+                        continue;
+                    }
+
                     if status == 401 || status == 403 {
                         // Never retry authentication/authorization errors
                         return Err(TransportError::Unauthorized(format!(
                             "HTTP {status} for {}",
-                            redact_url(&req.url)
+                            redact_url(url_str)
                         )));
                     }
                     if status == 429 {
                         return Err(TransportError::RateLimited {
                             retry_after_secs,
-                            message: format!("HTTP 429 for {}", redact_url(&req.url)),
+                            message: format!("HTTP 429 for {}", redact_url(url_str)),
                         });
                     }
                     if status >= 500 && attempt < self.max_retries {
@@ -293,7 +484,7 @@ impl HttpTransport for UreqTransport {
                     if status >= 500 {
                         return Err(TransportError::HttpStatus {
                             status,
-                            message: format!("server error for {}", redact_url(&req.url)),
+                            message: format!("server error for {}", redact_url(url_str)),
                         });
                     }
                     if status == 304 {
@@ -313,7 +504,7 @@ impl HttpTransport for UreqTransport {
                     if status >= 400 {
                         return Err(TransportError::HttpStatus {
                             status,
-                            message: format!("HTTP {status} for {}", redact_url(&req.url)),
+                            message: format!("HTTP {status} for {}", redact_url(url_str)),
                         });
                     }
 
