@@ -11,12 +11,12 @@ use crate::build::BuildSystem;
 use crate::config::ProjectConfig;
 #[cfg(feature = "config")]
 use crate::error::PadoError;
-use crate::project::{
-    DetectorCommand, DetectorRegistry, MAX_MANIFEST_BYTES, RootEntries,
-};
 #[cfg(feature = "config")]
-use crate::project::{CustomProjectTypeRule, detect_project_type_names};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::project::{CustomProjectTypeRule, DetectorCommand, DetectorRegistry, detect_project_type_names};
+use crate::project::{MAX_MANIFEST_BYTES, RootEntries};
+#[cfg(feature = "config")]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
@@ -579,18 +579,26 @@ fn extract_package_json_scripts(content: &str) -> Vec<String> {
         return obj.keys().cloned().collect();
     }
 
-    // Minimal fallback when `serde_json` is not enabled.
+    // Minimal fallback when `serde_json` is not enabled (handles single-line & multi-line JSON).
     let mut out = Vec::new();
     if let Some(pos) = content.find("\"scripts\"") {
         let rest = &content[pos..];
         if let Some(open) = rest.find('{') {
             let body = &rest[open + 1..];
             let mut depth = 1usize;
+            let mut in_str = false;
+            let mut escaped = false;
             let mut end = body.len();
             for (i, ch) in body.char_indices() {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
                 match ch {
-                    '{' => depth += 1,
-                    '}' => {
+                    '\\' if in_str => escaped = true,
+                    '"' => in_str = !in_str,
+                    '{' if !in_str => depth += 1,
+                    '}' if !in_str => {
                         depth -= 1;
                         if depth == 0 {
                             end = i;
@@ -600,15 +608,51 @@ fn extract_package_json_scripts(content: &str) -> Vec<String> {
                     _ => {}
                 }
             }
-            for line in body[..end].lines() {
-                let t = line.trim();
-                if let Some(stripped) = t.strip_prefix('"')
-                    && let Some(q) = stripped.find('"')
-                    && stripped[q + 1..].trim_start().starts_with(':')
-                {
-                    let key = &stripped[..q];
+            let slice = &body[..end];
+            let bytes = slice.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+                    i += 1;
+                }
+                if i >= bytes.len() || bytes[i] != b'"' {
+                    break;
+                }
+                i += 1;
+                let key_start = i;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                let key = &slice[key_start..i.min(bytes.len())];
+                if i < bytes.len() {
+                    i += 1; // closing quote
+                }
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b':' {
+                    i += 1;
                     if !key.is_empty() {
                         out.push(key.to_string());
+                    }
+                    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    // Skip the string value
+                    if i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                        while i < bytes.len() && bytes[i] != b'"' {
+                            if bytes[i] == b'\\' {
+                                i += 1;
+                            }
+                            i += 1;
+                        }
+                        if i < bytes.len() {
+                            i += 1;
+                        }
                     }
                 }
             }
