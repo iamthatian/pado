@@ -1,7 +1,15 @@
-//! Structured project health inspection.
+//! Structured project health inspection backed by [`libpado::inspection`].
+//!
+//! Preserves backwards compatibility for `padofetch` library consumers while
+//! eliminating misleading default violations (e.g. missing `node_modules`,
+//! `.venv`, `.gitignore`, VCS, or `LICENSE`).
 
 use anyhow::{Context, Result};
-use libpado::{DetectorRegistry, RootEntries};
+use libpado::RootEntries;
+use libpado::inspection::{
+    HealthConfig, InMemoryCache, InspectionOptions, NetworkMode, NoopTransport, Severity,
+    inspect_project_health,
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -47,117 +55,36 @@ impl HealthReport {
     }
 }
 
-/// Scans `root` and produces a structured [`HealthReport`].
+/// Scans `root` and produces a structured [`HealthReport`] via `libpado::inspection`.
 pub fn check_health(root: &Path) -> Result<HealthReport> {
     let entries = RootEntries::scan(root).context("failed to read project root")?;
     Ok(check_health_with_entries(root, &entries))
 }
 
-/// Produces a structured [`HealthReport`] from a pre-scanned [`RootEntries`] snapshot.
+/// Produces a structured [`HealthReport`] delegating to `libpado::inspection`.
 pub fn check_health_with_entries(root: &Path, entries: &RootEntries) -> HealthReport {
-    let det = DetectorRegistry::builtin().detect_from_entries(root, entries);
-    let name = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("unknown")
-        .to_string();
+    let opts = InspectionOptions {
+        network_mode: NetworkMode::Local,
+        include_vcs_status: false,
+        ..Default::default()
+    };
+    let config = HealthConfig::default();
+    let transport = NoopTransport;
+    let cache = InMemoryCache::new();
 
     let mut checks = Vec::new();
 
-    match libpado::vcs::detect_from_entries(entries) {
-        Some(vcs_kind) => {
-            checks.push(HealthCheck {
-                status: HealthStatus::Ok,
-                message: format!("{} repository", vcs_kind.display_name()),
-            });
-        }
-        None if libpado::vcs::has_any_vcs_marker(entries) => {
-            checks.push(HealthCheck {
-                status: HealthStatus::Ok,
-                message: "Version control repository".to_string(),
-            });
-        }
-        None => {
-            checks.push(HealthCheck {
-                status: HealthStatus::Error,
-                message: "No version control repository detected".to_string(),
-            });
-        }
-    }
-
-    if entries.contains(".gitignore")
-        || entries.contains(".hgignore")
-        || entries.contains(".ignore")
-    {
+    // Positive factual observations (never turning absent optional files into default errors)
+    if let Some(vcs_kind) = libpado::vcs::detect_from_entries(entries) {
         checks.push(HealthCheck {
             status: HealthStatus::Ok,
-            message: "Ignore file present".to_string(),
+            message: format!("{} repository", vcs_kind.display_name()),
         });
-    } else {
+    } else if libpado::vcs::has_any_vcs_marker(entries) {
         checks.push(HealthCheck {
-            status: HealthStatus::Warning,
-            message: "No ignore file (.gitignore / .hgignore / .ignore)".to_string(),
+            status: HealthStatus::Ok,
+            message: "Version control repository".to_string(),
         });
-    }
-
-    if det.has_ecosystem("cargo") {
-        if entries.contains("Cargo.lock") {
-            checks.push(HealthCheck {
-                status: HealthStatus::Ok,
-                message: "Cargo.lock present".to_string(),
-            });
-        }
-        if entries.contains("target") {
-            checks.push(HealthCheck {
-                status: HealthStatus::Ok,
-                message: "target directory exists".to_string(),
-            });
-        }
-    }
-
-    if det.has_ecosystem("node") {
-        if entries.contains("node_modules") {
-            checks.push(HealthCheck {
-                status: HealthStatus::Ok,
-                message: "node_modules present".to_string(),
-            });
-        } else {
-            checks.push(HealthCheck {
-                status: HealthStatus::Warning,
-                message: "node_modules missing (run npm install?)".to_string(),
-            });
-        }
-        if entries.contains("package-lock.json")
-            || entries.contains("yarn.lock")
-            || entries.contains("pnpm-lock.yaml")
-            || entries.contains("bun.lock")
-            || entries.contains("bun.lockb")
-        {
-            checks.push(HealthCheck {
-                status: HealthStatus::Ok,
-                message: "Lock file present".to_string(),
-            });
-        }
-    }
-
-    if det.has_ecosystem("python")
-        || det.has_ecosystem("uv")
-        || det.has_ecosystem("poetry")
-        || det.has_ecosystem("pdm")
-        || det.has_ecosystem("hatch")
-        || det.has_ecosystem("pipenv")
-    {
-        if entries.contains(".venv") || entries.contains("venv") {
-            checks.push(HealthCheck {
-                status: HealthStatus::Ok,
-                message: "Virtual environment found".to_string(),
-            });
-        } else {
-            checks.push(HealthCheck {
-                status: HealthStatus::Warning,
-                message: "No virtual environment detected".to_string(),
-            });
-        }
     }
 
     if entries.contains("README.md") || entries.contains("README") {
@@ -165,29 +92,45 @@ pub fn check_health_with_entries(root: &Path, entries: &RootEntries) -> HealthRe
             status: HealthStatus::Ok,
             message: "README present".to_string(),
         });
-    } else {
-        checks.push(HealthCheck {
-            status: HealthStatus::Warning,
-            message: "No README file".to_string(),
-        });
     }
 
-    if entries.contains("LICENSE") || entries.contains("LICENSE.md") {
-        checks.push(HealthCheck {
-            status: HealthStatus::Ok,
-            message: "LICENSE present".to_string(),
-        });
-    } else {
-        checks.push(HealthCheck {
-            status: HealthStatus::Warning,
-            message: "No LICENSE file".to_string(),
-        });
+    if let Ok(out) = inspect_project_health(root, &config, &opts, &transport, &cache) {
+        for finding in out.report.active_findings(None) {
+            let status = match finding.severity {
+                Severity::Error => HealthStatus::Error,
+                Severity::Warning => HealthStatus::Warning,
+                Severity::Info => HealthStatus::Ok,
+            };
+            checks.push(HealthCheck {
+                status,
+                message: finding.message.clone(),
+            });
+        }
+
+        return HealthReport {
+            root: out.report.project.root,
+            name: out.report.project.name,
+            project_types: out
+                .report
+                .project
+                .ecosystems
+                .iter()
+                .map(|e| e.as_str().to_string())
+                .collect(),
+            checks,
+        };
     }
+
+    let name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("unknown")
+        .to_string();
 
     HealthReport {
         root: root.to_path_buf(),
         name,
-        project_types: det.all_ids().into_iter().map(str::to_string).collect(),
+        project_types: Vec::new(),
         checks,
     }
 }
